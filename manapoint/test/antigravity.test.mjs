@@ -95,10 +95,13 @@ async function withRuntime(responses, run) {
     if (url === "https://oauth2.googleapis.com/token") {
       return { status: 200, text: async () => JSON.stringify({ access_token: "synthetic-access", expires_in: 3600 }) };
     }
+    if (String(url).includes("loadCodeAssist")) {
+      return { status: 200, text: async () => JSON.stringify({ cloudaicompanionProject: "aicode-consumers" }) };
+    }
     calls.push({ url, ...options });
     const next = responses.shift();
     assert.ok(next, "unexpected quota request");
-    return { status: next.status ?? 200, text: async () => JSON.stringify(next.body) };
+    return { status: next.status ?? 200, text: async () => ("rawText" in next ? next.rawText : JSON.stringify(next.body)) };
   };
   try {
     await run(calls);
@@ -134,6 +137,55 @@ describe("Antigravity host fallback and shared cache", () => {
         "daily-cloudcode-pa.googleapis.com",
       ]);
       assert.equal(calls.length, 1);
+    });
+  });
+
+  it("retries an empty 200 once on the same host and recovers", async () => {
+    await withRuntime([{ rawText: "" }, { body: summary() }], async (calls) => {
+      const gemini = await collect(POOLS.gemini);
+      assert.equal(gemini.windows.length, 3);
+      assert.equal(calls.length, 2);
+      assert.equal(new URL(calls[0].url).host, new URL(calls[1].url).host);
+    });
+  });
+
+  it("reports per-attempt detail when every host answers empty", async () => {
+    // 3 attempts x (1 + 1 retry) + project-body attempt + post-refresh attempt
+    // (project lookup and token refresh are auto-answered, uncounted).
+    const empties = Array.from({ length: 8 }, () => ({ rawText: "" }));
+    await withRuntime(empties, async (calls) => {
+      await assert.rejects(collect(POOLS.gemini), (err) =>
+        err.kind === "Transient" && err.keepsLastGood &&
+        /daily.*empty/.test(err.detail ?? "") && /project-body/.test(err.detail ?? "") &&
+        /refreshed/.test(err.detail ?? ""));
+      assert.equal(calls.length, 8);
+    });
+  });
+
+  it("refreshes a degraded token when empty persists through the project body", async () => {
+    await withRuntime([
+      { rawText: "" }, { rawText: "" }, { rawText: "" },
+      { rawText: "" }, { rawText: "" }, { rawText: "" },
+      { rawText: "" },
+      { body: summary() },
+    ], async (calls) => {
+      const gemini = await collect(POOLS.gemini);
+      assert.equal(gemini.windows.length, 3);
+      assert.equal(calls.length, 8);
+    });
+  });
+
+  it("recovers through the discovered project when plain bodies come back empty", async () => {
+    // 3 attempts x (1 + 1 retry) empty, then the project-body request succeeds.
+    await withRuntime([
+      { rawText: "" }, { rawText: "" }, { rawText: "" },
+      { rawText: "" }, { rawText: "" }, { rawText: "" },
+      { body: summary() },
+    ], async (calls) => {
+      const gemini = await collect(POOLS.gemini);
+      assert.equal(gemini.windows.length, 3);
+      const bodies = calls.map((c) => c.body);
+      assert.match(bodies[bodies.length - 1], /aicode-consumers/);
     });
   });
 
