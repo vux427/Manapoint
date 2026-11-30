@@ -118,7 +118,7 @@ describe("Antigravity host fallback and shared cache", () => {
         "daily-cloudcode-pa.googleapis.com", "daily-cloudcode-pa.googleapis.com",
       ]);
       assert.deepEqual(calls.map((c) => c.headers["User-Agent"]), [
-        "antigravity/cli/1.3.6 windows/amd64", "antigravity/hub/2.9.1 windows/amd64",
+        "antigravity/cli/1.5.20 windows/amd64", "antigravity/hub/2.24.0 windows/amd64",
       ]);
       await collect(POOLS.gemini);
       assert.equal(calls.length, 2);

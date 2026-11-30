@@ -30,7 +30,8 @@ export const POOLS = {
 
 /**
  * Which host and client string answers with what:
- *   - The `daily-` host with the CLI's own client string (`antigravity/cli/1.3.6 windows/amd64`)
+ *   - The `daily-` host with the CLI's own client string (matching the installed
+ *     `agy` version, e.g. `antigravity/cli/1.5.20 windows/amd64`)
  *     returns real-time live usage for Gemini Models (both 5-hour and weekly limits),
  *     Claude and GPT models, and Gemini 4 Argon in a single request. This matches
  *     the ground-truth `/usage` display of `agy`.
@@ -41,8 +42,8 @@ export const POOLS = {
  */
 const PLAIN_HOST = "https://cloudcode-pa.googleapis.com";
 const DAILY_HOST = "https://daily-cloudcode-pa.googleapis.com";
-const CLI_AGENT = "antigravity/cli/1.3.6 windows/amd64";
-const HUB_AGENT = "antigravity/hub/2.9.1 windows/amd64";
+const CLI_AGENT = "antigravity/cli/1.5.20 windows/amd64";
+const HUB_AGENT = "antigravity/hub/2.24.0 windows/amd64";
 const ARGON_ATTEMPT = { host: DAILY_HOST, agent: CLI_AGENT };
 const ATTEMPTS = [
   ARGON_ATTEMPT,

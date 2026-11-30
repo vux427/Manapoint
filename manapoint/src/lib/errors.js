@@ -48,11 +48,18 @@ export function statusError(status, body) {
   return err;
 }
 
-/** A malformed response breaks one card, not the whole poll. */
+/** A malformed response breaks one card, not the whole poll. Empty or truncated
+ * bodies mean the network cut the response short: keep last numbers and retry. */
 export function parseJson(text) {
+  if (typeof text !== "string" || !text.trim()) {
+    throw transient("回應格式不符：伺服器回傳空回應，稍後自動重試");
+  }
   try {
     return JSON.parse(text);
   } catch (err) {
+    if (/unexpected end of json input/i.test(err?.message ?? "")) {
+      throw transient(`回應格式不符：伺服器回應不完整，稍後自動重試（${err.message}）`);
+    }
     throw failed(`回應格式不符：${err.message}`);
   }
 }
