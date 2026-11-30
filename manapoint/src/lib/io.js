@@ -203,9 +203,10 @@ export async function requestNoOrigin(url, { method = "GET", headers = {}, body:
   ].join("\n") + "\n";
 
   const curl = `${(env("SystemRoot") || "C:/Windows").split("\\").join("/")}/System32/curl.exe`;
+  // -q must be first so no user curlrc can change where credentials are sent.
   let proc;
   try {
-    proc = spawner([curl, "-sS", "--max-time", String(TIMEOUT_MS / 1000), "--config", "-", "-w", `${STATUS_MARK}%{http_code}`], {
+    proc = spawner([curl, "-q", "-sS", "--max-time", String(TIMEOUT_MS / 1000), "--config", "-", "-w", `${STATUS_MARK}%{http_code}`], {
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",

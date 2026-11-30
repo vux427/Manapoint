@@ -14,9 +14,9 @@
 // AntigravityQuotaSummaryParser and its quota-summary tests.
 
 import { failed, parseJson, statusError, transient } from "../lib/errors.js";
-import { request } from "../lib/io.js";
 import { clamp, isNumber, isObject, optionalIso } from "../lib/values.js";
 import { collectRoutes } from "../lib/accounts.js";
+import { requestAntigravity } from "./antigravity_http.js";
 import { accessToken, listAccounts, refreshForRetry } from "./antigravity_token.js";
 import { ROLLING, WEEKLY, usage, usageWindow } from "./model.js";
 
@@ -83,38 +83,11 @@ function summary(account) {
 }
 
 const post = ({ host, agent }, token) =>
-  request(host + SUMMARY_PATH, {
+  requestAntigravity(host + SUMMARY_PATH, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "User-Agent": agent, accept: "application/json" },
     json: {},
   });
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** The cloud project behind `loadCodeAssist`, per account: the summary endpoint
- * sometimes answers `{}` with 200-empty but serves the same quota when the
- * request carries the account's project. Stable per account, so remember it. */
-const projects = new Map();
-
-/** This account's `cloudaicompanionProject` (e.g. "aicode-consumers"), or "" when
- * the lookup itself comes back unreadable. Pure network, no throwing. */
-async function projectFor(account, token) {
-  if (projects.has(account.refresh)) return projects.get(account.refresh);
-  let project = "";
-  try {
-    const res = await request(DAILY_HOST + "/v1internal:loadCodeAssist", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "User-Agent": CLI_AGENT, accept: "application/json" },
-      json: {},
-    });
-    if (res.status >= 200 && res.status < 300) {
-      const name = JSON.parse(res.text)?.cloudaicompanionProject;
-      if (typeof name === "string" && name.trim()) project = name.trim();
-    }
-  } catch {}
-  projects.set(account.refresh, project);
-  return project;
-}
 
 async function fetchSummary(account) {
   // Refreshes a stale access token on the way through.
@@ -123,32 +96,32 @@ async function fetchSummary(account) {
   let last = null;
   let partial = null;
 
-  const attemptLog = [];
-  const tag = ({ host, agent }) =>
-    `${host.split("//")[1].split(".")[0]}/${agent.split(" ")[0]}`;
-
   for (const attempt of ATTEMPTS) {
     try {
       let res = await post(attempt, token);
-      let note = "";
-      if (res.status >= 200 && res.status < 300 && !res.text.trim()) {
-        // The backend occasionally answers 200 with an empty body; one immediate
-        // retry on the same host usually lands on a healthy backend.
-        await sleep(1500);
-        res = await post(attempt, token);
-        note = ",retried";
-      }
-      attemptLog.push(`${tag(attempt)}:${res.status}:${res.text.trim() ? `len${res.text.length}` : "empty"}${note}`);
       if ((res.status === 401 || res.status === 403) && !refreshed) {
-        // Lapsed since the proactive check, or `agy` signed in again: refresh once and
-        // retry this attempt.
+        // Lapsed since the proactive check, or `agy` signed in again: renew once.
         refreshed = true;
-        token = await refreshForRetry(account, token);
+        try {
+          token = await refreshForRetry(account, token);
+        } catch (err) {
+          if (err.kind === "NotReady") throw err;
+          last = err;
+          break; // Don't keep making quota requests with a rejected token.
+        }
         res = await post(attempt, token);
+      }
+      if (res.status === 429) {
+        last = statusError(429);
+        break; // Don't repeat a rate-limited request on another host.
       }
       if (res.status >= 200 && res.status < 300) {
-        // HTTP 200 can still be an empty or incompatible summary. Validate before
-        // caching so it cannot suppress the fallback host for both cards.
+        if (!res.text.trim()) {
+          last = transient("額度暫時讀不到，顯示上次數字，稍後自動重試");
+          last.detail = `Antigravity quota HTTP ${res.status} with empty body`;
+          break; // No fresh reading, and not evidence that we need another OAuth token.
+        }
+        // Validate each pool before caching an incompatible summary for both cards.
         const readings = Object.values(POOLS).map((pool) => {
           try {
             return parse(pool, res.text, Date.now());
@@ -176,7 +149,8 @@ async function fetchSummary(account) {
       }
       // A host that is gone or refuses this client is worth stepping past; only the
       // last one's reason reaches the card.
-      last = statusError(res.status, res.text);
+      last = res.status >= 500 ? transient("額度服務暫時無法連線，稍後自動重試") : statusError(res.status);
+      last.detail = `Antigravity quota HTTP ${res.status}`;
     } catch (err) {
       if (err.kind === "NotReady") throw err;
       last = err;
@@ -186,69 +160,7 @@ async function fetchSummary(account) {
     cached.set(account.refresh, { at: Date.now(), body: partial });
     return partial;
   }
-  if (attemptLog.length > 0 && attemptLog.every((line) => /:200:empty/.test(line))) {
-    // Every host/agent pair came back 200-empty, yet the quota exists: the same
-    // endpoint serves it when the request carries the account's project (seen
-    // live: `{}` empty, `{project}` full). Discover the project once, then ask
-    // again with it before telling the cards to keep their numbers.
-    const discovered = await projectFor(account, token);
-    const project = discovered || "aicode-consumers";
-    try {
-      const projectRes = await request(DAILY_HOST + SUMMARY_PATH, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "User-Agent": CLI_AGENT, accept: "application/json" },
-        json: { project },
-      });
-      attemptLog.push(`project-body:${projectRes.status}:${projectRes.text.trim() ? `len${projectRes.text.length}` : "empty"}`);
-      const probe = Object.values(POOLS).map((pool) => {
-        try {
-          return parse(pool, projectRes.text, Date.now());
-        } catch (err) {
-          return { error: err };
-        }
-      });
-      if (probe.some((reading) => reading.windows?.length)) {
-        const body = await graftArgon(projectRes.text, ARGON_ATTEMPT, token);
-        cached.set(account.refresh, { at: Date.now(), body });
-        return body;
-      }
-      last = probe.find((reading) => reading.error)?.error ?? last;
-    } catch (err) {
-      if (err.kind === "NotReady") throw err;
-      last = err;
-    }
-    // Still empty with the project attached: the access token itself may be
-    // degraded (valid, unexpired, no 401, yet the backend answers `{}` with
-    // nothing — seen live). One proactive refresh with the same login, kept in
-    // memory only, then a single retry before telling the cards to keep theirs.
-    if (!refreshed) {
-      refreshed = true;
-      try {
-        token = await refreshForRetry(account, token);
-        const retryRes = await post(ARGON_ATTEMPT, token);
-        attemptLog.push(`refreshed:${retryRes.status}:${retryRes.text.trim() ? `len${retryRes.text.length}` : "empty"}`);
-        const retry = Object.values(POOLS).map((pool) => {
-          try {
-            return parse(pool, retryRes.text, Date.now());
-          } catch (err) {
-            return { error: err };
-          }
-        });
-        if (retry.some((reading) => reading.windows?.length)) {
-          const body = await graftArgon(retryRes.text, ARGON_ATTEMPT, token);
-          cached.set(account.refresh, { at: Date.now(), body });
-          return body;
-        }
-        last = retry.find((reading) => reading.error)?.error ?? last;
-      } catch (err) {
-        if (err.kind === "NotReady") throw err;
-        last = err;
-      }
-    }
-  }
-  const err = last ?? transient("Antigravity 額度查詢失敗，稍後自動重試");
-  err.detail = [err.detail, `attempts: ${attemptLog.join(" | ") || "none"}`].filter(Boolean).join(" ");
-  throw err;
+  throw last ?? transient("Antigravity 額度查詢失敗，稍後自動重試");
 }
 
 /** The base reading plus Argon from the `daily-` host. Argon is an extra: when that

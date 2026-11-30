@@ -17,13 +17,14 @@
 // login state, and Google rotates refresh tokens, so writing there could knock the CLI
 // out of its session. The fresh access token lives in memory for the process instead.
 
-import { notReady, transient } from "../lib/errors.js";
+import { notReady, statusError, transient } from "../lib/errors.js";
 import { labelled } from "../lib/accounts.js";
-import { env, readText, request } from "../lib/io.js";
+import { env, readText } from "../lib/io.js";
 import * as opencodeDb from "../lib/opencode_db.js";
 import { home, opencodeAuth } from "../lib/paths.js";
 import { readGeneric } from "../lib/keyring.js";
 import { isBlank, isInteger, isObject, parseDatetime, str } from "../lib/values.js";
+import { requestAntigravity } from "./antigravity_http.js";
 
 /** Written as a char code: some editors silently turn the escape into the character. */
 const BOM = new RegExp("^" + String.fromCharCode(0xfeff));
@@ -133,8 +134,8 @@ export async function accessToken(account) {
   return usableMinted(account.refresh, Date.now()) ?? refreshAndCache(account);
 }
 
-/** Force a refresh after a 401/403 for `failedAccess`. `agy` may have refreshed the
- * keyring in the meantime, so that login is re-read first. */
+/** Renew after a 401/403 for `failedAccess`. `agy` may have refreshed the keyring
+ * in the meantime, so that login is re-read first. */
 export async function refreshForRetry(account, failedAccess) {
   const entry = account.source === "keyring" ? await readEntry() : account;
   const now = Date.now();
@@ -150,14 +151,17 @@ async function refreshAndCache(entry) {
   if (isBlank(entry.refresh)) throw notReady(SIGN_IN_AGAIN);
   let res;
   try {
-    res = await request(TOKEN_URL, { method: "POST", form: refreshForm(entry.refresh) });
-  } catch (err) {
-    throw transient(`Antigravity 換發連線失敗，稍後自動重試（${err.message}）`);
+    res = await requestAntigravity(TOKEN_URL, { method: "POST", form: refreshForm(entry.refresh) });
+  } catch {
+    throw refreshUnavailable("OAuth transport failed");
   }
-  // 400/401 is invalid_grant: revoked or consumed, and only a real sign-in fixes that.
-  // 403 and 5xx are not the user's problem, so those keep the last numbers instead.
-  if (res.status === 400 || res.status === 401) throw notReady(SIGN_IN_AGAIN);
-  if (res.status < 200 || res.status >= 300) throw transient("Antigravity 換發失敗，稍後自動重試");
+  if (res.status === 429) throw statusError(429);
+  if (res.status < 200 || res.status >= 300) {
+    if ((res.status === 400 || res.status === 401) && tryParse(res.text)?.error === "invalid_grant") {
+      throw notReady(SIGN_IN_AGAIN);
+    }
+    throw refreshUnavailable(`OAuth HTTP ${res.status}`);
+  }
   const token = parseRefresh(res.text, entry.refresh, Date.now());
   minted.set(entry.refresh, token);
   return token.access;
@@ -213,16 +217,23 @@ export function parseEntry(bytes) {
   };
 }
 
+function refreshUnavailable(detail) {
+  const err = transient("Antigravity 暫時無法更新登入憑證，稍後自動重試");
+  err.detail = detail; // Never include the response body or a JSON parser's raw error.
+  return err;
+}
+
 /** Fold Google's token response into a process-lifetime token. Pure, no IO. */
 export function parseRefresh(responseJson, refreshToken, now) {
+  if (!responseJson?.trim()) throw refreshUnavailable("OAuth success response was empty");
   let root;
   try {
     root = JSON.parse(responseJson);
-  } catch (err) {
-    throw transient(`Antigravity 換發回應異常，稍後自動重試（${err.message}）`);
+  } catch {
+    throw refreshUnavailable("OAuth success response was not valid JSON");
   }
   const access = str(root?.access_token)?.trim();
-  if (!access) throw transient("Antigravity 換發回應缺少 access_token，稍後自動重試");
+  if (!access) throw refreshUnavailable("OAuth success response did not contain an access token");
   const seconds = isInteger(root.expires_in) && root.expires_in > 0 ? root.expires_in : DEFAULT_EXPIRES_IN_SECONDS;
   return { access, expiresMs: now + seconds * 1000, mintedFrom: refreshToken };
 }

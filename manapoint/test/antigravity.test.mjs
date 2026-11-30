@@ -2,6 +2,7 @@
 // balances mirror the user's agy screenshot; no real account data is required.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { setSpawner } from "../src/lib/io.js";
 import { collect, parse, POOLS, withArgon } from "../src/providers/antigravity.js";
 
 const at = Date.UTC(2026, 9, 15);
@@ -79,10 +80,11 @@ describe("Antigravity summary compatibility", () => {
   });
 });
 
-async function withRuntime(responses, run) {
+async function withRuntime(responses, run, tokenResponses = []) {
   const originalTjs = globalThis.tjs;
   const originalFetch = globalThis.fetch;
   const calls = [];
+  const tokenCalls = [];
   const refresh = `synthetic-${Math.random()}`;
   globalThis.tjs = {
     env: { USERPROFILE: "C:/synthetic-home", APPDATA: "C:/synthetic-appdata" },
@@ -93,10 +95,9 @@ async function withRuntime(responses, run) {
   };
   globalThis.fetch = async (url, options) => {
     if (url === "https://oauth2.googleapis.com/token") {
-      return { status: 200, text: async () => JSON.stringify({ access_token: "synthetic-access", expires_in: 3600 }) };
-    }
-    if (String(url).includes("loadCodeAssist")) {
-      return { status: 200, text: async () => JSON.stringify({ cloudaicompanionProject: "aicode-consumers" }) };
+      tokenCalls.push({ url, ...options });
+      const next = tokenResponses.shift() ?? { status: 200, body: { access_token: `synthetic-access-${tokenCalls.length}`, expires_in: 3600 } };
+      return { status: next.status, text: async () => ("rawText" in next ? next.rawText : JSON.stringify(next.body)) };
     }
     calls.push({ url, ...options });
     const next = responses.shift();
@@ -104,7 +105,7 @@ async function withRuntime(responses, run) {
     return { status: next.status ?? 200, text: async () => ("rawText" in next ? next.rawText : JSON.stringify(next.body)) };
   };
   try {
-    await run(calls);
+    await run(calls, tokenCalls);
   } finally {
     globalThis.tjs = originalTjs;
     globalThis.fetch = originalFetch;
@@ -140,53 +141,107 @@ describe("Antigravity host fallback and shared cache", () => {
     });
   });
 
-  it("retries an empty 200 once on the same host and recovers", async () => {
-    await withRuntime([{ rawText: "" }, { body: summary() }], async (calls) => {
+  it("uses one Windows curl request for OAuth and one shared between both quota cards", async () => {
+    await withRuntime([], async () => {
+      globalThis.tjs.env.OS = "Windows_NT";
+      const readPipe = (text) => new ReadableStream({ start(ctrl) {
+        ctrl.enqueue(new TextEncoder().encode(text));
+        ctrl.close();
+      } });
+      const output = [JSON.stringify({ access_token: "new-windows-access", expires_in: 3600 }), JSON.stringify(summary())];
+      const processes = [];
+      let fetchCalls = 0;
+      globalThis.fetch = async () => { fetchCalls++; throw new Error("unexpected native fetch"); };
+      setSpawner((argv) => {
+        const proc = { argv, input: "" };
+        processes.push(proc);
+        return {
+          stdin: new WritableStream({ write(chunk) { proc.input += new TextDecoder().decode(chunk); } }),
+          stdout: readPipe(output.shift() + "\n__manapoint_status__:200"),
+          stderr: readPipe(""),
+          wait: async () => ({ exit_status: 0 }),
+        };
+      });
+      try {
+        const [gemini, thirdParty] = await Promise.all([collect(POOLS.gemini), collect(POOLS.thirdParty)]);
+        assert.equal(gemini.windows.length, 3);
+        assert.equal(thirdParty.windows.length, 2);
+        assert.equal(gemini.windows[0].percent, 0);
+        assert.equal(fetchCalls, 0);
+        assert.equal(processes.length, 2);
+        for (const { argv, input } of processes) {
+          assert.match(argv[0], /\/System32\/curl\.exe$/);
+          assert.equal(argv[1], "-q");
+          assert.doesNotMatch(argv.join(" "), /Bearer|new-windows-access|refresh_token|client_secret/);
+          assert.match(input, /Accept-Encoding: identity/);
+        }
+        assert.match(processes[0].input, /oauth2\.googleapis\.com\/token/);
+        assert.match(processes[0].input, /refresh_token=synthetic-/);
+        assert.match(processes[1].input, /:retrieveUserQuotaSummary/);
+        assert.match(processes[1].input, /Authorization: Bearer new-windows-access/);
+      } finally {
+        setSpawner(undefined);
+      }
+    });
+  });
+
+  it("shares an empty reply without retrying or renewing, then reads real zero usage on the next round", async () => {
+    await withRuntime([{ rawText: " \n" }, { body: summary() }], async (calls, tokenCalls) => {
+      const cards = await Promise.allSettled([collect(POOLS.gemini), collect(POOLS.thirdParty)]);
+      for (const card of cards) {
+        assert.equal(card.status, "rejected");
+        assert.equal(card.reason.kind, "Transient");
+        assert.equal(card.reason.keepsLastGood, true);
+        assert.match(card.reason.detail, /empty body/);
+      }
+      assert.equal(calls.length, 1);
+      assert.equal(tokenCalls.length, 1, "only the initial OAuth token for the plugin account");
       const gemini = await collect(POOLS.gemini);
-      assert.equal(gemini.windows.length, 3);
+      assert.equal(gemini.note, null);
+      assert.equal(gemini.windows[0].percent, 0);
       assert.equal(calls.length, 2);
-      assert.equal(new URL(calls[0].url).host, new URL(calls[1].url).host);
+      assert.equal(tokenCalls.length, 1);
     });
   });
 
-  it("reports per-attempt detail when every host answers empty", async () => {
-    // 3 attempts x (1 + 1 retry) + project-body attempt + post-refresh attempt
-    // (project lookup and token refresh are auto-answered, uncounted).
-    const empties = Array.from({ length: 8 }, () => ({ rawText: "" }));
-    await withRuntime(empties, async (calls) => {
-      await assert.rejects(collect(POOLS.gemini), (err) =>
-        err.kind === "Transient" && err.keepsLastGood &&
-        /daily.*empty/.test(err.detail ?? "") && /project-body/.test(err.detail ?? "") &&
-        /refreshed/.test(err.detail ?? ""));
-      assert.equal(calls.length, 8);
+  it("stops a rate-limited round instead of trying other hosts", async () => {
+    await withRuntime([{ status: 429, body: {} }], async (calls, tokenCalls) => {
+      await assert.rejects(collect(POOLS.gemini), (err) => err.keepsLastGood && /太頻繁/.test(err.message));
+      assert.equal(calls.length, 1);
+      assert.equal(tokenCalls.length, 1);
     });
   });
 
-  it("refreshes a degraded token when empty persists through the project body", async () => {
-    await withRuntime([
-      { rawText: "" }, { rawText: "" }, { rawText: "" },
-      { rawText: "" }, { rawText: "" }, { rawText: "" },
-      { rawText: "" },
-      { body: summary() },
-    ], async (calls) => {
+  it("renews the rejected token once and uses the new one for the summary", async () => {
+    await withRuntime([{ status: 401, body: {} }, { body: summary() }], async (calls, tokenCalls) => {
       const gemini = await collect(POOLS.gemini);
       assert.equal(gemini.windows.length, 3);
-      assert.equal(calls.length, 8);
+      assert.equal(tokenCalls.length, 2);
+      assert.deepEqual(calls.map(c => c.headers.Authorization), ["Bearer synthetic-access-1", "Bearer synthetic-access-2"]);
     });
   });
 
-  it("recovers through the discovered project when plain bodies come back empty", async () => {
-    // 3 attempts x (1 + 1 retry) empty, then the project-body request succeeds.
-    await withRuntime([
-      { rawText: "" }, { rawText: "" }, { rawText: "" },
-      { rawText: "" }, { rawText: "" }, { rawText: "" },
-      { body: summary() },
-    ], async (calls) => {
-      const gemini = await collect(POOLS.gemini);
-      assert.equal(gemini.windows.length, 3);
-      const bodies = calls.map((c) => c.body);
-      assert.match(bodies[bodies.length - 1], /aicode-consumers/);
-    });
+  it("does not probe quota after an empty OAuth success or falsely ask the user to sign in again", async () => {
+    for (const response of [{ status: 200, rawText: "" }, { status: 400, body: { error: "invalid_client" } }]) {
+      await withRuntime([], async (calls, tokenCalls) => {
+        const cards = await Promise.allSettled([collect(POOLS.gemini), collect(POOLS.thirdParty)]);
+        for (const card of cards) {
+          assert.equal(card.status, "rejected");
+          assert.equal(card.reason.kind, "Transient");
+          assert.doesNotMatch(card.reason.message, /JSON|invalid_client|重新登入/);
+        }
+        assert.equal(calls.length, 0);
+        assert.equal(tokenCalls.length, 1);
+      }, [response]);
+    }
+  });
+
+  it("only asks for a new login when OAuth reports an invalid grant", async () => {
+    await withRuntime([], async (calls, tokenCalls) => {
+      await assert.rejects(collect(POOLS.gemini), (err) => err.kind === "NotReady" && /重新登入/.test(err.message));
+      assert.equal(calls.length, 0);
+      assert.equal(tokenCalls.length, 1);
+    }, [{ status: 400, body: { error: "invalid_grant" } }]);
   });
 
   it("never caches empty summaries; a later refresh can recover", async () => {
