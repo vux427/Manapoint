@@ -21,7 +21,8 @@ jobs:
       - name: Install tinyjs
         shell: pwsh
         run: |
-          $env:TINYJS_VERSION = 'v0.50.1'
+          # txiki.js 26.11 keeps bundled window pages outside the system temp directory.
+          $env:TINYJS_VERSION = 'v0.76.1'
           Invoke-WebRequest https://tinyjs.app/install.ps1 -OutFile "$env:RUNNER_TEMP/tinyjs-install.ps1"
           & "$env:RUNNER_TEMP/tinyjs-install.ps1"
       - name: Test, build and package

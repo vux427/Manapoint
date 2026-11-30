@@ -121,7 +121,7 @@ powershell -ExecutionPolicy Bypass -File .\herdr-mod\install.ps1
 
 ## 建置與測試
 
-先裝 tinyjs 0.42 以上（`irm https://tinyjs.app/install.ps1 | iex`）與 Node 18+
+先裝 tinyjs 0.76.1 以上（`irm https://tinyjs.app/install.ps1 | iex`）與 Node 18+
 （Node 只用來跑測試，程式本身沒有任何 npm 依賴）。
 
 ```sh

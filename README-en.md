@@ -140,7 +140,7 @@ In Herdr, you can switch layouts anytime:
 
 ## Build and test
 
-Install tinyjs 0.42+ (`irm https://tinyjs.app/install.ps1 | iex`) and Node 18+ (Node only
+Install tinyjs 0.76.1+ (`irm https://tinyjs.app/install.ps1 | iex`) and Node 18+ (Node only
 runs the tests; the app has zero npm dependencies).
 
 ```sh
