@@ -14,8 +14,7 @@
 // AntigravityQuotaSummaryParser and its quota-summary tests.
 
 import { failed, parseJson, statusError, transient } from "../lib/errors.js";
-import { readText, request, writeText } from "../lib/io.js";
-import { appDataDir } from "../lib/paths.js";
+import { request } from "../lib/io.js";
 import { clamp, isNumber, isObject, optionalIso } from "../lib/values.js";
 import { collectRoutes } from "../lib/accounts.js";
 import { accessToken, listAccounts, refreshForRetry } from "./antigravity_token.js";
@@ -91,17 +90,6 @@ const post = ({ host, agent }, token) =>
   });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** TEMP: persist the final failure line until the empty-200 cause is nailed. */
-async function debugLine(line) {
-  try {
-    const path = appDataDir() + "/antigravity-debug.log";
-    const prev = (await readText(path)) ?? "";
-    const lines = prev.split("\n").filter(Boolean).slice(-29);
-    lines.push(`${new Date().toISOString()} ${line}`);
-    await writeText(path, lines.join("\n") + "\n");
-  } catch {}
-}
 
 /** The cloud project behind `loadCodeAssist`, per account: the summary endpoint
  * sometimes answers `{}` with 200-empty but serves the same quota when the
@@ -235,10 +223,8 @@ async function fetchSummary(account) {
     // memory only, then a single retry before telling the cards to keep theirs.
     if (!refreshed) {
       refreshed = true;
-      await debugLine(`REFRESHING tok=...${token.slice(-6)}`);
       try {
         token = await refreshForRetry(account, token);
-        await debugLine(`REFRESHED tok=...${token.slice(-6)}`);
         const retryRes = await post(ARGON_ATTEMPT, token);
         attemptLog.push(`refreshed:${retryRes.status}:${retryRes.text.trim() ? `len${retryRes.text.length}` : "empty"}`);
         const retry = Object.values(POOLS).map((pool) => {
@@ -256,14 +242,12 @@ async function fetchSummary(account) {
         last = retry.find((reading) => reading.error)?.error ?? last;
       } catch (err) {
         if (err.kind === "NotReady") throw err;
-        await debugLine(`REFRESH-FAIL kind=${err.kind} msg=${err.message}`);
         last = err;
       }
     }
   }
   const err = last ?? transient("Antigravity 額度查詢失敗，稍後自動重試");
   err.detail = [err.detail, `attempts: ${attemptLog.join(" | ") || "none"}`].filter(Boolean).join(" ");
-  await debugLine(`FAIL kind=${err.kind} ${err.detail}`);
   throw err;
 }
 
