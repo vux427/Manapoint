@@ -52,13 +52,17 @@ export function statusError(status, body) {
  * bodies mean the network cut the response short: keep last numbers and retry. */
 export function parseJson(text) {
   if (typeof text !== "string" || !text.trim()) {
-    throw transient("回應格式不符：伺服器回傳空回應，稍後自動重試");
+    const err = transient("額度暫時讀不到，顯示上次數字，稍後自動重試");
+    err.detail = "HTTP 200 with empty body";
+    throw err;
   }
   try {
     return JSON.parse(text);
   } catch (err) {
     if (/unexpected end of json input/i.test(err?.message ?? "")) {
-      throw transient(`回應格式不符：伺服器回應不完整，稍後自動重試（${err.message}）`);
+      const truncated = transient("額度讀取中斷，顯示上次數字，稍後自動重試");
+      truncated.detail = `JSON.parse: ${err.message}`;
+      throw truncated;
     }
     throw failed(`回應格式不符：${err.message}`);
   }
