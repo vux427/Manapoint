@@ -6,6 +6,7 @@ describe("herdr install helper", () => {
   it("builds PowerShell script checking local paths and falling back to remote URL", () => {
     const script = buildInstallScript();
     assert.match(script, /herdr-mod\\install\.ps1/);
+    assert.match(script, /exit \$LASTEXITCODE/);
     assert.match(script, /irm https:\/\/raw\.githubusercontent\.com/);
     assert.match(script, /powershell\.exe -NoProfile -ExecutionPolicy Bypass -File \$found/);
   });

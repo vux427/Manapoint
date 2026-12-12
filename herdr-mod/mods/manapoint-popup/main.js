@@ -2,7 +2,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, props, closeOverlay, shared } from "herdr";
+import { theme, props, closeOverlay, checking, shared } from "herdr";
 import { fetchCards, fetchUsageHistory, saveEnabledProviders } from "./data.js";
 import {
   percentText,
@@ -14,20 +14,12 @@ import {
   label,
   resetsInText,
   providerShortName,
+  windowTag,
   providerIcon,
   providerBrandColor,
 } from "./format.js";
 
-const ALL_PROVIDERS = [
-  { id: "claude-code", name: "Claude Code", icon: "mods/manapoint-popup/icons/claude.svg", bg: "#D97757", fg: "#FFFFFF" },
-  { id: "codex", name: "Codex", icon: "mods/manapoint-popup/icons/openai.svg", bg: "#10A37F", fg: "#FFFFFF" },
-  { id: "grok", name: "Grok", icon: "mods/manapoint-popup/icons/grok.svg", bg: "#1A1A1A", fg: "#FFFFFF" },
-  { id: "antigravity-gemini", name: "Antigravity Gemini", icon: "mods/manapoint-popup/icons/gemini.svg", bg: "#4285F4", fg: "#FFFFFF" },
-  { id: "antigravity-3p", name: "Antigravity Claude/GPT", icon: "mods/manapoint-popup/icons/antigravity.svg", bg: "#4285F4", fg: "#FFFFFF" },
-  { id: "muse-code", name: "Muse Code", icon: "mods/manapoint-popup/icons/muse.svg", bg: "#0866FF", fg: "#FFFFFF" },
-  { id: "cursor", name: "Cursor", icon: "mods/manapoint-popup/icons/cursor.svg", bg: "#14120B", fg: "#FFFFFF" },
-  { id: "opencode-go", name: "opencode Go", icon: "mods/manapoint-popup/icons/opencode.svg", bg: "#F2F2F2", fg: "#16181C" },
-];
+import { ALL_PROVIDERS } from "./providers.js";
 
 export default class ManapointPopup extends View {
   init(_props, cx) {
@@ -36,6 +28,7 @@ export default class ManapointPopup extends View {
     this.historyDays = 7;
     this.historyPage = 0;
 
+    if (checking()) return;
     // Load usage history asynchronously on init
     cx.spawn(async () => {
       await fetchUsageHistory();
@@ -64,7 +57,7 @@ export default class ManapointPopup extends View {
     const enabledRaw = shared("manapoint.enabledProviders");
     const enabledList = Array.isArray(enabledRaw)
       ? enabledRaw
-      : cards.map((c) => c.id);
+      : ALL_PROVIDERS.map((c) => c.id);
 
     const updatedText = updatedAt
       ? new Date(updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
@@ -575,7 +568,7 @@ export default class ManapointPopup extends View {
         div()
           .text_size(11.5)
           .text_color(t.muted)
-          .child("選擇要在 Herdr 底部狀態列顯示的 Provider：")
+          .child("只篩選 Herdr 狀態列。取數服務請在 Manapoint 設定。")
       )
       .children(
         ALL_PROVIDERS.map((p) => {
@@ -750,7 +743,7 @@ export default class ManapointPopup extends View {
                     c.windows.map((w, wIdx) => {
                       const pct = typeof w.percent === "number" ? Math.max(0, Math.min(100, w.percent)) : 0;
                       const color = statusColor(pct, t);
-                      const tag = w.quotaGroup ? `[${w.quotaGroup}] ` : (w.account ? `[${w.account}] ` : "");
+                      const tag = windowTag(w);
                       const resetStr = w.resetsAt ? `${resetsInText(w.resetsAt)} 後重置` : "";
                       const used = Math.max(0.1, pct);
                       const remain = Math.max(0, 100 - pct);

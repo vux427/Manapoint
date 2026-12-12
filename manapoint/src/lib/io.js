@@ -35,11 +35,16 @@ export async function writeText(path, text) {
   await rt().writeFile(path, enc.encode(text));
 }
 
-/** Preserve the previous history if a write is interrupted. */
+/** A same-directory rename preserves the previous file on interrupted writes. */
 export async function writeAtomicText(path, text) {
-  const tmp = path + ".tmp";
-  await writeText(tmp, text);
-  await rt().rename(tmp, path);
+  const tmp = path + (rt()?.pid ? "." + rt().pid : "") + ".tmp";
+  try {
+    await writeText(tmp, text);
+    await rt().rename(tmp, path);
+  } catch (err) {
+    if (rt()?.remove) await removeFile(tmp);
+    throw err;
+  }
 }
 
 /** Delete a file if it is there; a missing one is already the goal. */
@@ -101,7 +106,7 @@ export async function request(url, { method = "GET", headers = {}, body, form, j
       return await requestNoOrigin(url, { method, headers, body, form, json });
     } catch {
       if (err && err.kind) throw err;
-      throw transient(`連線失敗，稍後自動重試（${err && err.message ? err.message : err}）`);
+      throw transient("連線失敗，稍後自動重試");
     }
   } finally {
     clearTimeout(timer);
@@ -209,22 +214,22 @@ export async function requestNoOrigin(url, { method = "GET", headers = {}, body:
     proc = spawner([curl, "-q", "-sS", "--max-time", String(TIMEOUT_MS / 1000), "--config", "-", "-w", `${STATUS_MARK}%{http_code}`], {
       stdin: "pipe",
       stdout: "pipe",
-      stderr: "pipe",
+      stderr: "ignore",
     });
-  } catch (err) {
-    throw transient(`找不到系統 curl，無法連線（${err.message}）`);
+  } catch {
+    throw transient("找不到系統 curl，無法連線");
   }
   const writer = proc.stdin.getWriter();
   await writer.write(enc.encode(config));
   await writer.close();
-  const [out, errText, status] = await Promise.all([readAll(proc.stdout), readAll(proc.stderr), proc.wait()]);
+  const [out, status] = await Promise.all([readAll(proc.stdout), proc.wait()]);
 
   const at = out.lastIndexOf(STATUS_MARK);
   const code = at < 0 ? 0 : Number(out.slice(at + STATUS_MARK.length));
   if (status.exit_status !== 0 || !code) {
     // 28 is curl's timeout; anything else is a connection-level failure.
     if (status.exit_status === 28) throw transient("連線逾時");
-    throw transient(`連線失敗，稍後自動重試（${errText.trim() || "curl " + status.exit_status}）`);
+    throw transient(`連線失敗，稍後自動重試（curl ${status.exit_status}）`);
   }
   return { status: code, text: out.slice(0, at) };
 }

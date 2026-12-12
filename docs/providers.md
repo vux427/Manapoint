@@ -1,6 +1,6 @@
 # Provider 取數對照表
 
-六家 AI 訂閱的用量來源，共七張卡（Antigravity 的兩個額度池各一張）。
+可用卡片與支援的窗口以[服務註冊表](../manapoint/src/providers/registry.js)為準。Antigravity 的兩個主要額度池各一張卡。
 優先使用本機既有的登入，不要求帳號密碼。也可為 Go 指定已有訂閱的 workspace 金鑰。
 所有用量 endpoint 皆為非公開介面，可能隨對方改版而失效。
 
@@ -8,7 +8,7 @@
 
 - **Grok / Pi**：在 Pi 執行 `/login`，選 xAI 訂閱（SuperGrok 或 X Premium），不是 `XAI_API_KEY`。Manapoint 可在沒有 Pi 視窗時以 Node.js 呼叫 Pi SDK；SDK 負責續期及鎖定寫回，Manapoint 不複製 token。自動模式保留 OpenCode 相容來源；只有同一個 xAI 帳號才會合併，不靠額度的百分比猜測。設 `MANAPOINT_GROK_SOURCE=pi` 可跳過 OpenCode，或設為 `opencode` 只使用舊路線。
 - **Go / 直連**：Manapoint 讀取 `MANAPOINT_OPENCODE_GO_API_KEY`，未設才使用 `OPENCODE_API_KEY`（亦為 Pi 支援的變數）。這把 key 必須能讀到目標 workspace 的 Go 訂閱額度；Zen-only 或失效的 key 不行。設 `MANAPOINT_GO_SOURCE=direct` 可完全不讀 OpenCode 檔案。若唯一可用的路線是 OpenCode Console OAuth，先保留原始登入，避免卸載後失去監測。
-- **Pi 路徑**：支援 Windows 的 Pi 1.6 managed 安裝和標準使用者 npm 安裝。自訂位置可用 `PI_CODING_AGENT_DIR`（Pi 帳號目錄）、`MANAPOINT_PI_SDK_ENTRY`（Pi coding-agent SDK 的絕對入口檔路徑）和 `MANAPOINT_NODE_EXE`（Node.js 的絕對執行檔路徑）。修改環境變數後須重新啟動 Manapoint 或其宿主。
+- **Pi 路徑**：支援 Windows 的 Pi managed 安裝和標準使用者 npm 安裝。自訂位置可用 `PI_CODING_AGENT_DIR`（Pi 帳號目錄）、`MANAPOINT_PI_SDK_ENTRY`（Pi coding-agent SDK 的絕對入口檔路徑）和 `MANAPOINT_NODE_EXE`（Node.js 的絕對執行檔路徑）。修改環境變數後須重新啟動 Manapoint 或其宿主。
 - **移除前實測**：在 repo 根目錄執行 `node scripts/check-without-opencode.mjs`（需已安裝 tinyjs，亦可用 `MANAPOINT_TJS_EXE` 指定 `tjs.exe`）。腳本用空白 profile 和不含 OpenCode 的搜尋路徑跑實際 collector，使用目前的 Pi 授權與 Go 環境金鑰，不看快取、不續期、不刪檔。兩張卡都有新窗口才回傳成功；仍須比對 workspace／帳號與原來相同再卸載。
 
 ## opencode Go
@@ -271,21 +271,10 @@ Antigravity CLI 的執行檔是 `agy`。新版相容性依上游解析器與合�
   Manapoint 的行程記憶體裡（常駐程式，一次換發夠用很多輪；重啟就再換一次），
   這同時守住下面「不寫出 token」那條。
 - 到期前 5 分鐘主動換發；用量 API 回 401/403 時再換發重試一次。
-- 請求：`POST /v1internal:retrieveUserQuotaSummary`，依序試 plain+CLI、`daily-`+CLI、`daily-`+hub
-  （主機與客戶端字串各自的行為見下方「兩台 host」）。
-- 認證：`Authorization: Bearer <access_token>`，另需 `User-Agent`；端點會挑 client 名稱
-  （不帶 UA 或用 `agy` 都回 403），而且**客戶端字串決定回哪些群組**（2026-10-16 實測，`daily-` 主機）：
-
-  | User-Agent | 群組 |
-  |---|---|
-  | `antigravity`、`antigravity-cli`、`antigravity-cli/1.3.6 windows/amd64` | 只有 Claude/GPT |
-  | `antigravity/hub/2.9.1 windows/amd64` | Gemini ＋ Claude/GPT |
-  | `antigravity/cli/1.3.6 windows/amd64` | Gemini ＋ Claude/GPT ＋ **Gemini 4 Argon**（`gemini-argon-wtu-weekly`） |
-
-  plain 主機不論客戶端字串都只回 Gemini ＋ Claude/GPT，沒有 Argon。
-  `fetchAvailableModels` 與 `retrieveUserQuota` 兩支 RPC 也沒有 Argon。
-- 請求 body 只有 `project` 一個合法欄位，且給不給都不影響回傳
-- 成本：純讀，不消耗配額
+- `POST /v1internal:retrieveUserQuotaSummary` 使用 Bearer token 與客戶端 User-Agent。依序嘗試 daily 主機搭配 CLI、daily 搭配 hub、一般主機搭配 CLI。版本與主機以 [ATTEMPTS](../manapoint/src/providers/antigravity.js) 為準。
+- 同帳號兩張卡共用進行中的請求與 30 秒快取。先解析再快取。遇不相容格式或缺少額度池時嘗試下一組，保留可用的部分結果。備援結果缺 Argon 時可再向 daily 搭配 CLI 補讀，失敗仍保留基礎數字。
+- 空白的成功回應與 429 會停止換主機，不因此換發 token。沒有新讀數時保留上次數字。`remainingFraction: 1` 是有效的 0% 已用。
+- Windows 的額度與 OAuth 請求優先使用系統 curl 和 `Accept-Encoding: identity`。詳見[傳輸驗證紀錄](antigravity-transport.md)。
 
 回傳：
 
@@ -342,34 +331,6 @@ Argon 的單一週額度則以整列寬度顯示；
 精簡主題將 Argon 放進原本空白的第三格，維持單列。每個池的提醒、趨勢與歷史紀錄
 各自獨立，設定中的每週窗口開關會同時控制兩個池的週額度。
 
-### 兩台 host
-
-**2026-10-16 起的取法：Gemini／Claude/GPT 取自 plain 主機，Argon 從 `daily-` 主機（CLI 客戶端字串）嫁接上去**
-（`antigravity.js` 的 `withArgon`）。依據是 agy 1.3.6 `/usage` 畫面：Gemini 週額度 98.22%、
-Argon 99.39%——前者等於 plain 主機的 0.98221374，而 `daily-` 現在對 Gemini 兩格回恆為 1；
-後者只有 `daily-` ＋ CLI 字串的回應才有。Argon 請求失敗時卡片保留基礎讀數，不轉紅。
-
-歷史（2026-09-09）：當時相反——`daily-` 才是 Gemini 的真值，plain 回佔位值
-（`remainingFraction` 恆為 1、`resetTime` 每次重算成「現在 + 窗口長度」）：
-
-| bucket | daily-cloudcode-pa | cloudcode-pa |
-|---|---|---|
-| `gemini-5h`     | rem=0.370169，reset 20:45:45Z（固定） | rem=1，reset = now+5h |
-| `gemini-weekly` | rem=0.8950281 | rem=1，reset = now+7d |
-| `3p-weekly`     | rem=0.6663967 | rem=0.6612584 |
-| `3p-5h`         | rem=0，reset 20:58:51Z | rem=0，reset 20:58:51Z |
-
-伺服器的行為會變，兩台 host 誰準要以 `agy` 的 `/usage` 為準對照；若日後 Gemini 又對不上，
-先重跑 `scripts/diagnose-quotas.ps1` 比較兩台。
-
-一次輪詢兩張卡只打一次網路：回應在模組內共用 30 秒（見 `antigravity.js` 的
-`SUMMARY_TTL_MS`），遠短於 5 分鐘的輪詢週期。HTTP 200 仍須先通過額度解析，
-空的或不相容回應會繼續嘗試備用主機，且不寫入共用快取。
-
-注意：此端點的回應不含 email、user_id 等個資，只有上面這些 bucket 欄位。
-另有 `loadCodeAssist`（回 tier，可用）／`retrieveUserQuota`／`fetchAvailableModels`
-（這兩個對消費者帳號回 403），本專案不需要，未實作。
-
 ---
 
 Claude / Codex / Grok 三家的 endpoint 出處為 MIT 授權的
@@ -387,50 +348,43 @@ Antigravity 的 endpoint 與 OAuth client 出處為 MIT 授權的
 
 ## 取數途徑與多帳號
 
-每一家都可能有好幾條取數途徑（自家 CLI、opencode 代存的登入、多帳號外掛）。規則：
+[多來源合併](../manapoint/src/lib/accounts.js)依服務與設定選擇登入途徑。各途徑並行取數，優先顯示有效數字，其次為無額度等說明。全部失敗時使用優先途徑的錯誤。
 
-1. 找得到的途徑全部同時嘗試，依優先順序排列（自家 CLI 優先，其次 opencode，再來外掛）
-2. 只要有任何一條拿到數字，其餘失敗的途徑一律忽略
-3. 拿到數字的途徑若其實是同一個帳號（帳號 id／email 相同，無法辨識時看數字與重置時間是否一致），合併成一個
-4. 只有全部途徑都失敗，卡片才顯示錯誤（用優先順序最高那條的原因）
+雙方都有識別碼時以識別碼判別。缺少識別碼時，部分服務會比對額度池、週期、用量與重置分鐘。**Grok 和 Go 停用數值比對**，避免不同帳號或 workspace 同時歸零而誤合併。帳號標籤和 `quotaGroup` 分開處理。
 
-| 家 | 途徑（優先順序） |
+| 服務 | 登入來源 |
 |---|---|
-| opencode Go | auth.json `opencode-go`、`opencode`（Zen）；opencode.db console 登入／服務金鑰；opencode-go-multi-auth 外掛 |
+| opencode Go | opencode.db Console 登入／服務金鑰、auth.json、外掛與直連金鑰。`direct` 僅使用環境金鑰 |
 | Claude Code | `~/.claude/.credentials.json`；opencode 的 `anthropic` 登入（opencode.db 或 auth.json） |
 | Codex | `~/.codex/auth.json`；opencode 的 `openai` 登入（帳號 id 取自登入或 JWT） |
-| Grok | opencode.db 的 `xai` 列；auth.json `xai`（舊版） |
+| Grok | OpenCode 的 `xai`（SQLite 優先）與 Pi SDK。可指定單一來源 |
 | Muse Code | Muse CLI auth.json 的 `providers.meta.access_token`（Windows／Linux 檔案登入） |
 | Cursor | Cursor CLI 的 `accessToken`；Cursor 桌面程式的唯讀 state.vscdb 登入 |
 | Antigravity | agy keyring；opencode 的 `google` 登入；opencode-antigravity-multi-auth 外掛 |
 
-opencode 代存的 OAuth 登入換發後寫回原處（opencode.db 以交易合併該列 `value`；auth.json 只動該節點），
+支援寫回的 OpenCode OAuth 登入換發後寫回原處（opencode.db 以交易合併該列 `value`；auth.json 只動該節點），
 因為這些廠商會輪換 refresh token，不寫回會把 opencode 登出。
 
 同一家找到兩個以上帳號時，卡片內每個帳號一組 bar，組前有小標（帳號標籤）；
 精簡風格則每個帳號一列。只有一個帳號時畫面與單帳號版完全相同。
 
-標籤：opencode Go 為 `Go`／`Zen`／console 組織名／外掛 `label`；Antigravity 為 `agy`／email；
-其餘取 opencode credential 列的 label。外掛檔案：`~/.config/opencode/opencode-go-accounts.json`
-（`{ accounts: [{ apiKey, label, enabled }] }`）、`%APPDATA%opencodeantigravity-accounts.json`
-（`{ accounts: [{ refreshToken, email }] }`）。
-外掛帳號只有 refresh token，Manapoint 每次啟動換發一次、只存在記憶體，不寫回外掛檔案。
+多帳號外掛來源為 `~/.config/opencode/opencode-go-accounts.json` 與 `%APPDATA%/opencode/antigravity-accounts.json`。Antigravity 外掛換發的 token 只保存在記憶體。
 
 ---
 
 ## 憑證政策
 
-Manapoint 只讀取使用者自己機器上、由各家官方 CLI 或 Cursor 桌面程式寫下的登入狀態。
+Manapoint 使用本機既有登入或使用者提供的 Go 金鑰。Pi 的續期與寫回由 Pi SDK 管理。
 
 - **token 過期會自動換發。** 用各家公開的 OAuth 換發流程，只動同機同使用者、
   該 CLI 自己管理的同一個憑證檔，並處理 refresh token 輪換與並發寫入。
-  目前 Claude Code、Codex、opencode xAI 三家皆已實作；
+  Claude Code、Codex、OpenCode xAI 與 Console 登入各自處理續期，
   換發失敗時保留上次數字並顯示指示。
   Antigravity 的憑證在 OS keyring 而非檔案，換發到的 token
   只留在記憶體，不寫回 keyring（理由見上）。
   Muse Code 沒有已知的裝置 token 換發介面，登入失效時提示使用者執行 `muse login`。
   Cursor 的登入由原程式管理，Manapoint 僅重讀、不換發或寫回，失效時提示重新登入。
-- **不要求 API key 或密碼。**
-- **不寫出 token。** 快取檔與記錄檔都不含憑證。
+- Go 直連可選用已有的 workspace 金鑰。無須提供帳號密碼。
+- 快取與歷史不保存 token。帳號標籤可能包含 email，分享前請檢查。
 
 因此每個人在自己的機器上只會看到自己的用量，不需要 Manapoint 端的帳號系統。

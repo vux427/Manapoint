@@ -26,6 +26,7 @@ export function buildInstallScript(customCandidates = []) {
     "}",
     "if ($found) {",
     "  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $found",
+    "  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }",
     "} else {",
     `  irm ${HERDR_INSTALL_URL} | iex`,
     "}",

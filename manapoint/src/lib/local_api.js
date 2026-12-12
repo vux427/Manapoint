@@ -1,13 +1,13 @@
 // Local HTTP API for first-party companions (e.g. the iCUE LCD widget).
 //
-// One read-only endpoint on loopback only: GET /v1/usage returns the same cards
-// the panel shows, as JSON, with permissive CORS so a browser-context widget
-// (Chromium with a null origin) can poll it. The payload carries percentages
-// and reset times only — never a credential — like the on-disk snapshot.
-//
+// /v1/usage is the full widget feed, /v1/cards matches panel visibility and
+// /v1/history returns archived snapshots. Account labels stay off the widget.
+
 // payload()/route()/portFromEnv() are pure and run under Node tests; only
 // start() touches the txiki runtime, and it never throws: a port clash (or an
 // older runtime without tjs.serve) just leaves the endpoint off.
+
+import { usageCard } from "./usage_card.js";
 
 export const DEFAULT_PORT = 47901;
 export const LOOPBACK = "127.0.0.1";
@@ -20,55 +20,17 @@ const CORS = {
 
 const JSON_TYPE = "application/json";
 
-/** Cards as the panel sees them → the widget payload. New objects only. */
-export function payload(cards, now = Date.now()) {
+function feed(cards, now, includeAccount) {
   return {
     app: "manapoint",
     version: 1,
     updatedAt: new Date(now).toISOString(),
-    cards: (cards ?? []).map((c) => ({
-      id: c.id,
-      name: c.name,
-      badge: c.badge ?? null,
-      note: c.note ?? null,
-      error: c.error ?? null,
-      windows: (c.windows ?? []).map((w) => ({
-        kind: w.kind,
-        percent: w.percent,
-        resetsAt: w.resetsAt ?? null,
-        ...(typeof w.quotaGroup === "string" ? { quotaGroup: w.quotaGroup } : {}),
-      })),
-    })),
+    cards: (cards ?? []).map((c) => ({ ...usageCard(c, includeAccount), badge: c.badge ?? null })),
   };
 }
 
-/**
- * Cards as the panel itself shows them → the richer feed for panel-like companions
- * (the Herdr status bar): every window field the panel uses survives — account
- * and quotaGroup. Still only percentages, times and messages; never a credential.
- * New objects only.
- */
-export function fullPayload(cards, now = Date.now()) {
-  return {
-    app: "manapoint",
-    version: 1,
-    updatedAt: new Date(now).toISOString(),
-    cards: (cards ?? []).map((c) => ({
-      id: c.id,
-      name: c.name,
-      badge: c.badge ?? null,
-      note: c.note ?? null,
-      error: c.error ?? null,
-      windows: (c.windows ?? []).map((w) => ({
-        kind: w.kind,
-        percent: w.percent,
-        resetsAt: w.resetsAt ?? null,
-        ...(typeof w.quotaGroup === "string" ? { quotaGroup: w.quotaGroup } : {}),
-        ...(typeof w.account === "string" ? { account: w.account } : {}),
-      })),
-    })),
-  };
-}
+export const payload = (cards, now = Date.now()) => feed(cards, now, false);
+export const fullPayload = (cards, now = Date.now()) => feed(cards, now, true);
 
 /** Pure routing: { status, headers, body } for any method + path. `panelCards`
  * (default: `cards`) are the panel's narrowed cards, served on /v1/cards. */

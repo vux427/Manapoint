@@ -50,7 +50,7 @@ export async function collect() {
 async function collectOpencode(login) {
   const res = await fetchUsage(await freshToken(login, refreshToken));
   if (res.status === 401 || res.status === 403) throw notReady("opencode 的 Claude 登入已失效，請在 opencode 重新登入");
-  if (!ok(res.status)) throw statusError(res.status, res.text);
+  if (!ok(res.status)) throw statusError(res.status);
   return parse(res.text, Date.now());
 }
 
@@ -64,7 +64,7 @@ async function collectCli() {
   if (res.status === 401 || res.status === 403) {
     res = await fetchUsage(await refreshForRetry(token));
   }
-  if (!ok(res.status)) throw statusError(res.status, res.text);
+  if (!ok(res.status)) throw statusError(res.status);
   return parse(res.text, Date.now());
 }
 

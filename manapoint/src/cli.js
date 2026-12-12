@@ -6,18 +6,12 @@
 //   tjs run src/cli.js [--deadline <ms>]
 //   manapoint-cli.exe   [--deadline <ms>]      (tjs compile of the bundle)
 //
-// Shares everything with the app: the same settings (enabled providers, order,
-// window visibility), the same last-good snapshot and trend history, written back
-// the same way, so the app and this round never disagree about what was last seen.
-// Output is credential-free like the snapshot: percentages, reset times, messages.
-//
-// stdout carries exactly one line of JSON (fullPayload of local_api.js plus
-// `alerts`, `source: "cli"`); diagnostics go to stderr.
+// --history and --set-enabled-providers <csv> never poll. An empty CSV disables all.
+// stdout carries one JSON object. Diagnostics go to stderr.
 
-import { alertsFor } from "./lib/alerts.js";
+import { collectBatch } from "./lib/collection.js";
 import * as cache from "./lib/cache.js";
 import * as cards from "./lib/cards.js";
-import { transient } from "./lib/errors.js";
 import { fullPayload } from "./lib/local_api.js";
 import * as settingsFile from "./lib/settings.js";
 import * as trend from "./lib/trend.js";
@@ -27,83 +21,57 @@ import * as registry from "./providers/registry.js";
 /** Callers such as Herdr's exec stop waiting at 30 s; finish well before that. */
 const DEFAULT_DEADLINE_MS = 25_000;
 
-function deadlineFrom(argv) {
-  const at = argv.indexOf("--deadline");
-  const raw = at >= 0 ? Number(argv[at + 1]) : NaN;
-  return Number.isInteger(raw) && raw >= 1000 && raw <= 120_000 ? raw : DEFAULT_DEADLINE_MS;
-}
-
-/** A provider still out at the deadline reads as a transient failure: its card keeps
- * the last good numbers with a note, exactly like a timed-out request in the app. */
-function withDeadline(promise, ms) {
-  let timer;
-  const late = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(transient("連線逾時，顯示上次數字")), ms);
-  });
-  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
-}
-
-export async function round({ deadlineMs = DEFAULT_DEADLINE_MS, now = () => Date.now() } = {}) {
+export async function round({ deadlineMs = DEFAULT_DEADLINE_MS, now = Date.now } = {}) {
   const settings = await settingsFile.load();
   const lastGood = await cache.load();
   const history = await trend.load();
   const providers = registry.enabled(settings);
 
-  const outcomes = await Promise.allSettled(providers.map((p) => withDeadline(Promise.resolve().then(() => p.collect()), deadlineMs)));
-
-  const before = { ...lastGood };
-  const stored = cards.fromOutcomes(providers, outcomes, lastGood);
-
-  // Fresh readings only feed the trend and the alerts, as in main.js.
-  const t = now();
-  const alerts = [];
-  providers.forEach((p, i) => {
-    const o = outcomes[i];
-    if (o.status !== "fulfilled" || o.value.windows.length === 0) return;
-    for (const w of o.value.windows) trend.record(history, trend.windowKey(p.id, w), t, w.percent);
-    alerts.push(...alertsFor(p.name, before[p.id]?.windows, o.value.windows));
-  });
-  trend.prune(history, t);
-  const sample = usageHistory.snapshot(stored, t);
-  const currentHistory = await usageHistory.load(t);
-  const prunedHistory = usageHistory.prune([...currentHistory, sample], t);
-  await Promise.all([cache.save(lastGood), trend.save(history), usageHistory.save(prunedHistory)]);
-
-  const shown = cards.applyVisibility(stored, settings.visibleWindows);
+  const batch = await collectBatch(providers, { lastGood, history }, { deadlineMs, now });
+  const { cards: stored, timestamp } = batch;
+  const entries = await usageHistory.load(timestamp);
+  if (!entries.length || timestamp - entries.at(-1).timestamp >= settings.historyIntervalMinutes * 60_000) {
+    entries.push(usageHistory.snapshot(stored, timestamp));
+    try {
+      await usageHistory.save(entries);
+    } catch {
+      console.error("[manapoint-cli] usage history not saved");
+    }
+  }
   return {
-    ...fullPayload(shown, t),
+    ...fullPayload(cards.applyVisibility(stored, settings.visibleWindows), timestamp),
     source: "cli",
-    alerts: settings.alerts ? alerts : [],
+    alerts: settings.alerts ? [...batch.alerts.values()].flat() : [],
   };
 }
 
+export async function runCli(args) {
+  const [flag, value] = args;
+  if (!args.length) return round();
+  if (flag === "--history" && args.length === 1) return { ok: true, history: await usageHistory.load() };
+  if (flag === "--set-enabled-providers" && args.length === 2) {
+    const ids = value.split(",").map((s) => s.trim()).filter(Boolean);
+    if (ids.some((id) => !registry.byId(id))) throw new Error("Unknown provider");
+    const settings = await settingsFile.update((s) => { s.enabledProviders = ids; });
+    return { ok: true, enabledProviders: settings.enabledProviders };
+  }
+  if (flag === "--deadline" && args.length === 2) {
+    const ms = Number(value);
+    if (Number.isInteger(ms) && ms >= 1000 && ms <= 120_000) return round({ deadlineMs: ms });
+  }
+  throw new Error("Expected --history, --deadline <1000..120000> or --set-enabled-providers <csv>");
+}
+
 async function main() {
-  const argv = globalThis.tjs?.args ?? [];
+  // txiki includes the executable and (in source mode) script path.
+  const argv = globalThis.tjs.args;
+  const args = argv.slice(argv[1] === "run" ? 3 : 1);
   try {
-    if (argv.includes("--history")) {
-      const h = await usageHistory.load();
-      console.log(JSON.stringify({ ok: true, history: h }));
-      globalThis.tjs?.exit?.(0);
-      return;
-    }
-
-    const at = argv.indexOf("--set-enabled-providers");
-    if (at >= 0 && argv[at + 1]) {
-      const ids = argv[at + 1].split(",").map((s) => s.trim()).filter(Boolean);
-      const settings = await settingsFile.load();
-      settings.enabledProviders = ids;
-      await settingsFile.save(settings);
-      console.log(JSON.stringify({ ok: true, enabledProviders: ids }));
-      globalThis.tjs?.exit?.(0);
-      return;
-    }
-
-    const out = await round({ deadlineMs: deadlineFrom(argv) });
-    console.log(JSON.stringify(out));
+    console.log(JSON.stringify(await runCli(args)));
   } catch (err) {
-    console.error("[manapoint-cli]", err?.stack ?? err?.message ?? err);
-    console.log(JSON.stringify({ app: "manapoint", version: 1, source: "cli", error: String(err?.message ?? err) }));
-    globalThis.tjs?.exit?.(1);
+    console.error("[manapoint-cli]", err?.message ?? err);
+    console.log(JSON.stringify({ app: "manapoint", version: 1, source: "cli", error: "Command failed" }));
+    return globalThis.tjs.exit(1);
   }
   // Pending keep-alive sockets or timers must not hold the caller hostage.
   globalThis.tjs?.exit?.(0);

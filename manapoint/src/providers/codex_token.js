@@ -12,7 +12,7 @@
 // the CLI. A failed proactive refresh falls back to the stored token and lets the
 // usage endpoint decide; rotation races are handled by re-reading the file.
 
-import { failed, notReady, transient } from "../lib/errors.js";
+import { failed, notReady, parseRefreshJson, transient } from "../lib/errors.js";
 import { env, exists, readText, replaceText, request } from "../lib/io.js";
 import { codexAuth } from "../lib/paths.js";
 import { isBlank, isObject, jwtClaims, jwtExp, parseDatetime, str } from "../lib/values.js";
@@ -115,8 +115,8 @@ async function refreshOnce(old) {
       method: "POST",
       json: { client_id: oauthClientId(), grant_type: "refresh_token", refresh_token: old.refresh },
     });
-  } catch (err) {
-    throw transient(`Codex 換發連線失敗，稍後自動重試（${err.message}）`);
+  } catch {
+    throw transient("Codex 換發連線失敗，稍後自動重試");
   }
   if (res.status === 400 || res.status === 401) throw notReady(EXPIRED);
   if (res.status < 200 || res.status >= 300) throw transient("Codex 換發失敗，稍後自動重試");
@@ -126,12 +126,7 @@ async function refreshOnce(old) {
 /** Tokens absent from the reply keep their old values (the CLI persists only what the
  * response contains); the account id is not part of the reply and always survives. */
 export function applyRefresh(old, responseJson, now) {
-  let root;
-  try {
-    root = JSON.parse(responseJson);
-  } catch (err) {
-    throw transient(`Codex 換發回應異常，稍後自動重試（${err.message}）`);
-  }
+  const root = parseRefreshJson("Codex", responseJson);
   const access = str(root?.access_token) ?? str(old.access);
   if (!access) throw transient("Codex 換發回應缺少 access_token，稍後自動重試");
   return {

@@ -13,8 +13,6 @@ import { payload } from "../src/lib/local_api.js";
 import { snapshot } from "../src/lib/usage_history.js";
 import { ICONS } from "../src/frontend/icons.js";
 import { compactWindows } from "../src/frontend/quota_groups.js";
-import { providerIcon as statusIcon } from "../../herdr-mod/mods/manapoint-status/format.js";
-import { providerIcon as popupIcon } from "../../herdr-mod/mods/manapoint-popup/format.js";
 
 const at = Date.UTC(2026, 10, 10);
 const reset = "2026-12-01T00:00:00.000Z";
@@ -248,8 +246,6 @@ describe("Cursor collection and integration", () => {
     const list = cards.fromOutcomes([provider], [{ status: "fulfilled", value: parseReply(reply()) }], {});
     assert.equal(payload(list).cards[0].windows[0].percent, 12.5);
     assert.equal(snapshot(list, at).cards[0].id, "cursor");
-    assert.equal(statusIcon("cursor"), "mods/manapoint-status/icons/cursor.svg");
-    assert.equal(popupIcon("cursor"), "mods/manapoint-popup/icons/cursor.svg");
     assert.doesNotMatch(JSON.stringify(payload(list)), /secret|example/);
   });
 });

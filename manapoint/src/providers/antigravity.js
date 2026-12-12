@@ -231,15 +231,7 @@ export function parse(pool, json, collectedAt) {
     : (Array.isArray(payload.buckets) ? payload.buckets : []).filter(isObject)
       .map((bucket) => ({ bucket, family: familyOf(bucket) }));
   if (!buckets.some(({ family }) => family !== null)) {
-    const err = transient("Antigravity 額度回應沒有可辨識的模型額度，請在 agy 執行 /usage 確認後重試");
-    // Include quota vocabulary only, never the raw response or account fields.
-    err.detail = JSON.stringify((groups ?? []).filter(isObject).map((group) => ({
-      group: group.displayName ?? group.name,
-      buckets: Array.isArray(group.buckets) ? group.buckets.filter(isObject).map((bucket) => ({
-        id: bucket.bucketId ?? bucket.id, window: bucket.window,
-      })) : [],
-    }))).slice(0, 1200);
-    throw err;
+    throw transient("Antigravity 額度回應沒有可辨識的模型額度，請在 agy 執行 /usage 確認後重試");
   }
 
   const windows = [];
@@ -250,18 +242,17 @@ export function parse(pool, json, collectedAt) {
       disabled = true;
       continue;
     }
-    const id = bucket.bucketId ?? bucket.id ?? "unknown";
     const kind = cadenceOf(bucket);
-    if (kind === null) throw failed(`Antigravity 的 '${id}' 額度窗口無法辨識。`);
+    if (kind === null) throw failed("Antigravity 額度窗口無法辨識。");
     // A bucket without a fraction is a shape change, not an empty quota.
     const remaining = bucket.remainingFraction ?? bucket.remaining?.remainingFraction ??
       (bucket.remaining?.case === "remainingFraction" ? bucket.remaining.value : undefined);
     if (!isNumber(remaining)) {
-      throw failed(`Antigravity 的 '${id}' 缺少 remainingFraction。`);
+      throw failed("Antigravity 缺少 remainingFraction。");
     }
     const quotaGroup = bucketFamily === "argon" ? "Argon" : undefined;
     if (windows.some((window) => window.kind === kind && window.quotaGroup === quotaGroup)) {
-      throw failed(`Antigravity 的 '${id}' 額度窗口重複，無法確認共用額度。`);
+      throw failed("Antigravity 額度窗口重複，無法確認共用額度。");
     }
     const used = (1 - clamp(remaining, 0, 1)) * 100;
     windows.push({ ...usageWindow(kind, used, optionalIso(bucket, "resetTime")),

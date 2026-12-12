@@ -21,58 +21,77 @@ if (-not $HerdrHome) {
 }
 
 $scriptDir = $PSScriptRoot
-$tempDirToClean = $null
-
-# If running via `irm ... | iex` (empty $scriptDir) or without local mod files
-if (-not $scriptDir -or -not (Test-Path (Join-Path $scriptDir 'mods\manapoint-status'))) {
-  Write-Host "==> Downloading latest Manapoint Herdr mod from GitHub..." -ForegroundColor Cyan
-  $tempZip = Join-Path $env:TEMP "manapoint-herdr-mod-$PID.zip"
-  $tempDirToClean = Join-Path $env:TEMP "manapoint-herdr-mod-$PID"
-  try {
-    # Source archives can carry an older checked-in collector. Releases always
-    # rebuild it alongside the GUI and provide a digest for the complete package.
-    $manifest = Invoke-RestMethod -Uri "https://github.com/vux427/Manapoint/releases/latest/download/manifest.json"
-    if (-not $manifest.win.url -or -not $manifest.win.sha256) { throw 'Release manifest is missing the Windows package' }
-    Invoke-WebRequest -Uri $manifest.win.url -OutFile $tempZip -UseBasicParsing
-    $actualHash = (Get-FileHash $tempZip -Algorithm SHA256).Hash
-    if ($actualHash -ine $manifest.win.sha256) { throw 'Release package SHA-256 verification failed' }
-    Expand-Archive -Path $tempZip -DestinationPath $tempDirToClean -Force
-    $scriptDir = Join-Path $tempDirToClean 'Manapoint\herdr-mod'
-    if (-not (Test-Path (Join-Path $scriptDir 'mods\manapoint-status\bin\manapoint-cli.exe'))) {
-      throw 'Release package is missing the Herdr collector'
+$scratch = $null
+try {
+  # Source checkouts consume the same verified artifact as the portable build.
+  # Only a command piped into PowerShell downloads a release.
+  $checkout = $scriptDir -and (Test-Path -LiteralPath (Join-Path $scriptDir 'shared'))
+  if (-not $scriptDir -or $checkout) {
+    $scratch = Join-Path ([IO.Path]::GetTempPath()) ("manapoint-herdr-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $scratch | Out-Null
+    if ($checkout) {
+      $repo = Split-Path -Parent $scriptDir
+      $version = (Get-Content -LiteralPath "$repo/manapoint/tinyjs.json" -Raw | ConvertFrom-Json).version
+      $archive = Join-Path $repo "dist/Manapoint-$version-win.zip"
+      $metadata = Join-Path $repo 'dist/manifest.json'
+      $hint = 'Build this checkout first with pwsh -File scripts/release.ps1'
+      if (!(Test-Path -LiteralPath $archive) -or !(Test-Path -LiteralPath $metadata)) { throw $hint }
+      $manifest = Get-Content -LiteralPath $metadata -Raw -Encoding UTF8 | ConvertFrom-Json
+      if ($manifest.version -ne $version) { throw $hint }
+    } else {
+      $manifest = Invoke-RestMethod -Uri "https://github.com/vux427/Manapoint/releases/latest/download/manifest.json"
+      if (-not $manifest.win.url) { throw 'Missing Windows package URL' }
+      $archive = Join-Path $scratch 'package.zip'
+      Invoke-WebRequest -Uri $manifest.win.url -OutFile $archive -UseBasicParsing
     }
-    Remove-Item $tempZip -Force -ErrorAction SilentlyContinue
-  } catch {
-    throw "Failed to download mod archive from GitHub: $_"
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine $manifest.win.sha256) {
+      throw 'Release package SHA-256 verification failed'
+    }
+    Expand-Archive -LiteralPath $archive -DestinationPath $scratch
+    $scriptDir = Join-Path $scratch 'Manapoint\herdr-mod'
   }
-}
+  $required = @('layouts/manapoint.json', 'mods/manapoint-status/bin/manapoint-cli.exe')
+  foreach ($mod in 'manapoint-status', 'manapoint-popup') {
+    foreach ($file in 'main.js', 'mod.json', 'data.js', 'format.js') {
+      $required += "mods/$mod/$file"
+    }
+    # Released mods with inline provider metadata have no generated catalog.
+    $modules = @("$scriptDir/mods/$mod/main.js", "$scriptDir/mods/$mod/format.js")
+    if ($checkout -or (Select-String -LiteralPath $modules -SimpleMatch './providers.js' -Quiet)) {
+      $required += "mods/$mod/providers.js"
+    }
+  }
+  foreach ($file in $required) {
+    if (!(Test-Path -LiteralPath (Join-Path $scriptDir $file) -PathType Leaf)) {
+      throw "Incomplete Herdr package. Missing $file. Rebuild with pwsh -File scripts/release.ps1"
+    }
+  }
 
-if (-not (Test-Path $HerdrHome)) {
-  Write-Warning "Herdr directory not found at $HerdrHome; creating it."
-  New-Item -ItemType Directory -Force -Path $HerdrHome | Out-Null
-}
-
-$destMods = Join-Path $HerdrHome 'mods'
-$destLayouts = Join-Path $HerdrHome 'layouts'
-New-Item -ItemType Directory -Force -Path $destMods, $destLayouts | Out-Null
-
-Write-Host "==> Installing Manapoint mods to $destMods" -ForegroundColor Cyan
-Copy-Item (Join-Path $scriptDir 'mods\manapoint-status') $destMods -Recurse -Force
-Copy-Item (Join-Path $scriptDir 'mods\manapoint-popup') $destMods -Recurse -Force
-
-Write-Host "==> Installing Manapoint layout to $destLayouts\manapoint.json" -ForegroundColor Cyan
-Copy-Item (Join-Path $scriptDir 'layouts\manapoint.json') (Join-Path $destLayouts 'manapoint.json') -Force
-
-if ($tempDirToClean -and (Test-Path $tempDirToClean)) {
-  Remove-Item -Path $tempDirToClean -Recurse -Force -ErrorAction SilentlyContinue
+  $destMods = Join-Path $HerdrHome 'mods'
+  $destLayouts = Join-Path $HerdrHome 'layouts'
+  New-Item -ItemType Directory -Force -Path $destMods, $destLayouts | Out-Null
+  foreach ($mod in 'manapoint-status', 'manapoint-popup') {
+    Copy-Item -LiteralPath (Join-Path $scriptDir "mods/$mod") -Destination $destMods -Recurse -Force
+  }
+  Copy-Item -LiteralPath (Join-Path $scriptDir 'layouts/manapoint.json') -Destination $destLayouts -Force
+} finally {
+  if ($scratch -and (Test-Path -LiteralPath $scratch)) {
+    $target = (Resolve-Path -LiteralPath $scratch).Path
+    if ((Split-Path -Parent $target) -eq [IO.Path]::GetTempPath().TrimEnd('\','/') -and
+        (Split-Path -Leaf $target) -match '^manapoint-herdr-[a-f0-9]{32}$') {
+      Remove-Item -LiteralPath $target -Recurse -Force
+    }
+  }
 }
 
 # Verify mod with herdr-app check if available
 $herdrApp = Get-Command herdr-app -ErrorAction SilentlyContinue
 if ($null -ne $herdrApp) {
   Write-Host "==> Verifying Herdr mods" -ForegroundColor Cyan
-  & herdr-app check (Join-Path $destMods 'manapoint-status')
-  & herdr-app check (Join-Path $destMods 'manapoint-popup')
+  foreach ($mod in 'manapoint-status', 'manapoint-popup') {
+    & herdr-app check (Join-Path $destMods $mod)
+    if ($LASTEXITCODE -ne 0) { throw "Herdr check failed for $mod" }
+  }
 
   Write-Host "==> Switching Herdr layout to manapoint" -ForegroundColor Green
   & herdr-app do layout.switch --name manapoint

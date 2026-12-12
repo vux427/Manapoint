@@ -43,11 +43,9 @@ $version = (Get-Content (Join-Path $app 'tinyjs.json') -Raw | ConvertFrom-Json).
 
 if (-not $SkipBuild) {
     if (-not (Test-Path $tinyjs)) { throw "tinyjs not found at $tinyjs (irm https://tinyjs.app/install.ps1 | iex)" }
-    Write-Host '==> node --test' -ForegroundColor Cyan
+    & "$PSScriptRoot/check.ps1"
     Push-Location $app
     try {
-        node --test (Get-ChildItem test\*.test.mjs | ForEach-Object FullName)
-        if ($LASTEXITCODE -ne 0) { throw "tests failed ($LASTEXITCODE)" }
         Write-Host '==> tinyjs build' -ForegroundColor Cyan
         & $tinyjs build
         if ($LASTEXITCODE -ne 0) { throw "tinyjs build failed ($LASTEXITCODE)" }
@@ -90,7 +88,9 @@ if (-not $SkipBuild) {
                 throw 'CLI Cursor smoke test failed'
             }
             $history = & $cli --history | ConvertFrom-Json
-            if ($LASTEXITCODE -ne 0 -or -not $history.ok) { throw 'CLI history smoke test failed' }
+            if ($LASTEXITCODE -ne 0 -or -not $history.ok -or @($history.history).Count -ne 1) { throw 'CLI history smoke test failed' }
+            $cleared = & $cli --set-enabled-providers '' | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or -not $cleared.ok -or @($cleared.enabledProviders).Count) { throw 'CLI clear smoke test failed' }
         } finally {
             $env:APPDATA = $savedAppData
             $env:USERPROFILE = $savedUserProfile
@@ -129,11 +129,8 @@ $stage = Join-Path $env:TEMP "manapoint-release-$PID\Manapoint"
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 try {
     Copy-Item (Join-Path $built 'Manapoint.exe'), $launcher $stage
-    if (Test-Path (Join-Path $repo 'herdr-mod')) {
-        Copy-Item (Join-Path $repo 'herdr-mod') $stage -Recurse
-        Copy-Item (Join-Path $built 'manapoint-cli.exe') `
-            (Join-Path $stage 'herdr-mod\mods\manapoint-status\bin\manapoint-cli.exe') -Force
-    }
+    node "$PSScriptRoot/build-herdr.mjs" (Join-Path $stage 'herdr-mod') (Join-Path $built 'manapoint-cli.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Herdr staging failed' }
     if (Test-Path $zip) { Remove-Item $zip }
     Compress-Archive -Path $stage -DestinationPath $zip
 } finally { Remove-Item -Recurse -Force (Split-Path $stage) }

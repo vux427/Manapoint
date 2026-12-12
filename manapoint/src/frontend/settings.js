@@ -1,3 +1,5 @@
+import { THEMES, themeByName } from "./themes.js";
+import { statusColor } from "./format.js";
 import { ICONS } from "./icons.js";
 
 // Below this floor, text may wash out on light wallpapers. This range stays
@@ -12,14 +14,6 @@ const SEGMENT_PREVIEW_LIT = 3;
 const TEXT_PREVIEW_LABEL = "5h";
 const TEXT_PREVIEW_VALUE = "12%";
 const TEXT_PREVIEW_PERCENT = 12;
-
-// themes.js and format.js are owned by other packages and may not exist yet,
-// so they are loaded lazily inside start() instead of via static imports. A
-// static import would make even the pure export below unimportable under Node
-// while those files are still missing.
-let THEMES = [];
-let themeByName = (name) => THEMES.find((t) => t.name === name) ?? THEMES[0];
-let statusColor = (theme) => theme.accent;
 
 let invoke = null;
 let appState = null;
@@ -275,6 +269,7 @@ function buildProviderRow(provider, index) {
   kinds.className = "provider-kinds";
   const shown = visibleKinds(provider.id);
   for (const { kind, label } of WINDOW_KINDS) {
+    if (!provider.kinds.includes(kind)) continue;
     const item = document.createElement("label");
     item.className = "provider-kind";
     const box = document.createElement("input");
@@ -532,15 +527,6 @@ async function start() {
     return;
   }
   invoke = (method, params) => tiny.api.call(method, params);
-  try {
-    const [themesMod, formatMod] = await Promise.all([import("./themes.js"), import("./format.js")]);
-    THEMES = themesMod.THEMES;
-    themeByName = themesMod.themeByName;
-    statusColor = formatMod.statusColor;
-  } catch (err) {
-    showError("載入共用模組失敗：" + messageOf(err));
-    return;
-  }
   try {
     appState = await invoke("get_state");
   } catch (err) {

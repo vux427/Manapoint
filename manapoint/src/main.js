@@ -1,12 +1,14 @@
 // Manapoint backend: providers, settings, the usage snapshot and the polling loop.
 //
-// The page calls these through tiny.api.call; the shapes are frozen in CONTRACT.md.
+// The page calls these through tiny.api.call; the shapes are in CONTRACT.md.
 // Window geometry, the tray and menus live in the panel page itself (tiny.win,
 // tiny.tray, tiny.menu), so this side never has to know where the panel is.
 
-import { alertsFor, notification } from "./lib/alerts.js";
+import { notification } from "./lib/alerts.js";
 import * as cache from "./lib/cache.js";
 import * as cards from "./lib/cards.js";
+import { collectBatch } from "./lib/collection.js";
+import { materializeFixture } from "./lib/fixture.js";
 import { env, readText, setSpawner } from "./lib/io.js";
 import * as localApi from "./lib/local_api.js";
 import * as relaunch from "./lib/relaunch.js";
@@ -57,7 +59,7 @@ async function loadFixture() {
   if (!path) return null;
   const text = await readText(path);
   if (text === null) throw new Error(`MANAPOINT_FIXTURE not readable: ${path}`);
-  return JSON.parse(text);
+  return materializeFixture(JSON.parse(text));
 }
 
 /** Cards as the page sees them: the stored ones plus the burn-rate projection,
@@ -74,32 +76,23 @@ function pushCards() {
 
 async function collectAll() {
   if (state.fixture) return state.cards;
-  const providers = registry.enabled(state.settings);
-  // Fire all providers at once; each is independent, and sequential round trips
-  // would make a cold start visibly slower.
-  const outcomes = await Promise.allSettled(providers.map((p) => p.collect()));
-  // fromOutcomes replaces snapshot entries rather than editing them, so a shallow copy
-  // keeps the previous readings to compare against.
-  const before = { ...state.lastGood };
-  state.cards = cards.fromOutcomes(providers, outcomes, state.lastGood);
-  noteFreshReadings(providers, outcomes, before);
-  await Promise.all([cache.save(state.lastGood), trend.save(state.history)]);
-  return state.cards;
-}
-
-/** Feed fresh numbers (not cached ones) to the trend history and the alerts. */
-function noteFreshReadings(providers, outcomes, before) {
-  const now = Date.now();
-  const lines = [];
-  providers.forEach((p, i) => {
-    const o = outcomes[i];
-    if (o.status !== "fulfilled" || o.value.windows.length === 0) return;
-    for (const w of o.value.windows) trend.record(state.history, trend.windowKey(p.id, w), now, w.percent);
-    lines.push(...alertsFor(p.name, before[p.id]?.windows, o.value.windows));
-  });
-  trend.prune(state.history, now);
-  const note = state.settings.alerts ? notification(lines) : null;
+  // A settings edit can land during a request or a cache write. Recheck the
+  // selection after every await and collect newly enabled ids only once.
+  const results = new Map();
+  const alerts = new Map();
+  let enabled = registry.enabled(state.settings);
+  for (;;) {
+    const missing = enabled.filter((p) => !results.has(p.id));
+    if (!missing.length) break;
+    const batch = await collectBatch(missing, state);
+    for (const card of batch.cards) results.set(card.id, card);
+    for (const [id, lines] of batch.alerts) alerts.set(id, lines);
+    enabled = registry.enabled(state.settings);
+  }
+  state.cards = enabled.map((p) => results.get(p.id));
+  const note = state.settings.alerts && notification(enabled.flatMap((p) => alerts.get(p.id) ?? []));
   if (note) state.app?.notify(note);
+  return state.cards;
 }
 
 function refresh() {
@@ -159,19 +152,21 @@ function scheduleHistory() {
 /** Mutate, persist, and hand the result to every window in one step — the settings
  * window and the panel must never disagree about what is stored. */
 async function updateSettings(edit) {
-  const next = { ...state.settings };
-  edit(next);
-  state.settings = settingsFile.normalize(next);
-  await settingsFile.save(state.settings);
-  state.app?.push("settings", state.settings);
-  return state.settings;
-}
-
-function restack() {
-  const result = cards.restack(registry.enabled(state.settings), state.cards, state.lastGood);
-  state.cards = result.cards;
-  pushCards();
-  return result.incomplete;
+  const next = await settingsFile.update(edit, state.settings);
+  const previous = state.settings;
+  state.settings = next;
+  state.app?.push("settings", next);
+  const changed = (key) => JSON.stringify(previous[key]) !== JSON.stringify(next[key]);
+  if (changed("historyIntervalMinutes")) scheduleHistory();
+  if (!state.fixture && (changed("enabledProviders") || changed("providerOrder"))) {
+    const result = cards.restack(registry.enabled(next), state.cards, state.lastGood);
+    state.cards = result.cards;
+    pushCards();
+    if (result.incomplete) kickRefresh().catch(() => console.error("[manapoint] refresh failed"));
+  } else if (changed("visibleWindows")) {
+    pushCards();
+  }
+  return next;
 }
 
 async function autoStart() {
@@ -210,9 +205,7 @@ const handlers = {
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
       throw new Error("儲存間隔請輸入 1 至 1440 分鐘的整數。");
     }
-    const updated = await updateSettings((s) => (s.historyIntervalMinutes = minutes));
-    scheduleHistory();
-    return updated;
+    return updateSettings((s) => (s.historyIntervalMinutes = minutes));
   },
 
   get_update: () => state.update,
@@ -242,15 +235,11 @@ const handlers = {
   },
   set_alerts: ({ enabled }) => updateSettings((s) => (s.alerts = Boolean(enabled))),
   set_visible_windows: async ({ id, kinds }) => {
-    const updated = await updateSettings((s) => {
+    return updateSettings((s) => {
       const map = { ...(s.visibleWindows ?? {}) };
       map[String(id)] = Array.isArray(kinds) ? kinds.filter((k) => typeof k === "string") : [];
       s.visibleWindows = map;
     });
-    // The panel renders the cards it already holds: push the narrowed list at
-    // once instead of waiting for the next poll, like set_provider_enabled does.
-    pushCards();
-    return updated;
   },
 
   set_theme: ({ name }) => updateSettings((s) => (s.themeName = String(name))),
@@ -258,24 +247,14 @@ const handlers = {
   set_layout: ({ layout }) => updateSettings((s) => (s.cardsLayout = layout)),
 
   async set_provider_enabled({ id, enabled }) {
-    const updated = await updateSettings((s) => {
+    return updateSettings((s) => {
       const ids = (s.enabledProviders ?? registry.defaultEnabled()).filter((x) => x !== id);
       if (enabled) ids.push(id);
       s.enabledProviders = ids;
     });
-    // Redraw at once from what is already known, then fetch only if a provider was
-    // switched on and has no numbers yet.
-    if (restack() && enabled) kickRefresh();
-    return updated;
   },
 
-  async set_provider_order({ ids }) {
-    const updated = await updateSettings((s) => (s.providerOrder = ids));
-    // Presentation only. Re-fetching would cost a round trip per provider (and risk a
-    // rate limit) to show the same numbers in a different order.
-    restack();
-    return updated;
-  },
+  set_provider_order: ({ ids }) => updateSettings((s) => (s.providerOrder = ids)),
 
   async set_auto_start({ enabled }) {
     let error = null;
@@ -321,7 +300,7 @@ export async function init(app) {
   pushCards();
   // Read-only loopback feed for companions (the iCUE LCD widget): full cards,
   // never narrowed — the widget has its own switches. /v1/cards serves the panel's
-  // own view (narrowed, with accounts and projections) for the Herdr status bar.
+  // own view (narrowed, with account labels) for the Herdr status bar.
   // Never blocks startup when the port is taken.
   localApi.start(() => full(), env, (m) => console.log(m), () => view(), () => state.usageHistory);
 

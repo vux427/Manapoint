@@ -5,7 +5,7 @@
 
 ![Manapoint](docs/images/screenshot.webp)
 
-Six AI subscriptions, one floating panel.
+AI subscription usage in one floating panel.
 
 Manapoint is a desktop widget built with [tinyjs](https://tinyjs.app) — JavaScript on both
 sides — that keeps opencode Go, Claude Code, Codex, Grok, Antigravity, Meta Muse Code and Cursor usage windows
@@ -14,9 +14,9 @@ sides — that keeps opencode Go, Claude Code, Codex, Grok, Antigravity, Meta Mu
 ## Download
 
 Grab `Manapoint-<version>-win.zip` from [Releases](https://github.com/vux427/Manapoint/releases),
-unzip it anywhere, and double-click `Manapoint.exe`. No installer, no admin rights, no .NET or
-Node to install first. The `launcher.exe` beside it is the half that owns the window, so keep
-the two files together.
+unzip it anywhere, and double-click `Manapoint.exe`. Keep `launcher.exe` beside it.
+The desktop core requires no installer, admin rights, .NET or Node.js.
+The Grok integration through Pi requires Node.js and the Pi SDK.
 
 Windows 11 already ships the WebView2 runtime it needs; on Windows 10 without it, the first
 run offers to install it.
@@ -25,20 +25,13 @@ Clone the repo only if you want to change something — see Build and test below
 
 ### If your antivirus blocks it
 
-Manapoint does not carry a paid code signing certificate yet. Windows Defender and
-SmartScreen warn about unsigned executables that few people have downloaded, and sometimes
-call them outright malware — that is a false positive. To check the file you have was not
-tampered with, compare it against the SHA-256 listed on the Releases page:
+If Windows flags a download, compare its SHA-256 with the value listed for the same version on the Releases page. Stop if the hashes differ.
 
 ```powershell
-Get-FileHash .\Manapoint-0.3.1-win.zip -Algorithm SHA256
+Get-FileHash .\Manapoint-*-win.zip -Algorithm SHA256
 ```
 
-Manapoint only reads the sign-in state each vendor's CLI already stores on your machine and
-calls the vendors' official APIs. The whole collection path lives in
-`manapoint/src/providers/` and the source is all in this repo. If it stays blocked, you can
-report the file at [Microsoft's false positive form](https://www.microsoft.com/en-us/wdsi/filesubmission);
-it is usually cleared within a few days.
+See [collector sources](manapoint/src/providers/) for API calls and sign-in renewal. Suspected false positives can be [submitted to Microsoft](https://www.microsoft.com/en-us/wdsi/filesubmission).
 
 ## Themes
 
@@ -77,19 +70,15 @@ The other themes give each provider its own column, header on top:
 - Drag to reorder providers in the settings window, with an insertion line
 - Live edge and corner snapping while you drag — it grips when you get close and lets go
   the moment you pull away, so it never fights your hand
-- Every route, one answer: each provider tries every login it can find (its own CLI,
-  logins opencode holds — console login included — and multi-account plugins); any
-  route with data wins, and it only errors when all fail. Distinct accounts get one
-  group of bars each
+- Combines readings from configured sources and groups distinct accounts separately
 - Antigravity Gemini groups its shared pool and Gemini 4 Argon's weekly balance
   in one card; the Compact theme keeps them on a single row
-- Failures explain themselves and keep the last known numbers instead of going blank
+- Temporary failures and missing logins preserve cached readings with an explanation
 - Usage alerts: a system notification when any window crosses 80% or 95%, or resets
   after being high (can be turned off in settings)
 - Usage history: saves each service and account's quota every 5 minutes by default
   (configurable from 1 to 1440 minutes), retaining only the last 7 days. View and
-  filter remaining quota from the panel or tray context menu; recording runs while
-  the app is open.
+  filter remaining quota from the panel or tray context menu. The desktop app and standalone CLI both record samples.
 - Herdr Terminal Embedded: embed AI subscription usage directly in [Herdr](https://herdr.dev)
   desktop status bar with official brand icons, hover countdowns, and full popup panel (including history and provider toggles); supports both
   app feed and headless CLI modes, see [Herdr Desktop Mod](#herdr-desktop-mod)
@@ -111,10 +100,8 @@ If you use the [Herdr](https://herdr.dev) desktop terminal, you can embed Manapo
 - **Clickable Multi-Tab Popup**:
   1. **📊 Usage**: Real-time progress bars, reset countdowns, independent accounts and grouped sub-models (like Antigravity Argon).
   2. **📜 History**: Full usage history tab with 24h / 3d / 7d range filters, provider tags, and pagination.
-  3. **⚙ Settings**: Toggle visibility of AI providers directly from the Herdr interface.
-- **Dual-Mode Operation**:
-  - Automatically reads from local loopback API when `Manapoint.exe` is running (<10ms).
-  - Falls back to built-in `manapoint-cli.exe` in headless mode when `Manapoint.exe` is closed.
+  3. **⚙ Settings** controls the Herdr status bar only. Choose which services to collect in Manapoint.
+- Herdr accepts an empty desktop feed and runs the bundled CLI only if the feed is unavailable or invalid.
 
 ### Installation
 
@@ -124,9 +111,10 @@ Run this one-liner in Windows PowerShell (no git clone required):
 irm https://raw.githubusercontent.com/vux427/Manapoint/master/herdr-mod/install.ps1 | iex
 ```
 
-Or from a local clone of this repository:
+From a checkout, build the local package first. From an extracted release, run only the second command.
 
 ```powershell
+pwsh -File scripts/release.ps1
 powershell -ExecutionPolicy Bypass -File .\herdr-mod\install.ps1
 ```
 
@@ -140,22 +128,16 @@ In Herdr, you can switch layouts anytime:
 
 ## Build and test
 
-Install tinyjs 0.76.1+ (`irm https://tinyjs.app/install.ps1 | iex`) and Node 18+ (Node only
-runs the tests; the app has zero npm dependencies).
+Use Node.js 22.16+ and PowerShell 7 for offline checks. Packaging also requires tinyjs 0.76.1 as pinned in the [Windows workflow](.github/workflows/release.yml). From the repository root run
 
-```sh
-cd manapoint
-node --test test/*.test.mjs   # parsers, token rules, snapping geometry, theme contrast
-tinyjs dev                    # dev run; frontend edits apply live
-tinyjs build                  # dist/Manapoint.exe + dist/launcher.exe
+```powershell
+pwsh -NoProfile -File scripts/check.ps1
+pwsh -NoProfile -File scripts/release.ps1  # local build and packaging
 ```
 
-A release is about 6.7 MB in total (5.8 MB txiki.js runtime + 0.9 MB WebView2 launcher);
-rendering goes through the system WebView2.
+Run `tinyjs dev` inside `manapoint/` for live development. See [AGENTS.md](AGENTS.md) for fixtures and focused tests.
 
-When a card shows an error, the diagnostics script says why. It prints only whether files
-exist, field names, expiry times and error messages — never a token — so its output is safe
-to paste into an issue:
+Diagnostics use real logins, contact providers and can renew credentials. They summarize file states, window counts and error categories. Review and redact output before sharing. Never upload login files.
 
 ```powershell
 cd manapoint
@@ -165,31 +147,14 @@ cd manapoint
 ### Releasing
 
 `scripts/release.ps1` runs the tests, builds, signs `launcher.exe` (when a certificate is
-configured), zips both executables into `dist/Manapoint-<version>-win.zip` and prints the
+configured), packages the desktop, Herdr mods and CLI into `dist/Manapoint-<version>-win.zip` and prints the
 SHA-256 for the release notes. It also writes `dist/manifest.json`, the file auto-update
-reads — upload it to the release together with the zip. It warns when the build is unsigned — an unsigned executable
-is almost certain to be flagged by Defender, so it never passes quietly.
+reads. Upload both files together. Local packaging reports the signing status.
 
 ```powershell
 # Example: Azure Trusted Signing. {} is replaced with the file to sign.
 $env:MANAPOINT_SIGN_CMD = 'signtool sign /v /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 /dlib "C:\ats\Azure.CodeSigning.Dlib.dll" /dmdf "C:\ats\metadata.json" "{}"'
 pwsh -File scripts\release.ps1
-```
-
-## Layout
-
-```
-manapoint/
-  tinyjs.json          window chrome (frameless, transparent, tray-style) and version
-  CONTRACT.md          frontend/backend contract: API, events, DOM, layout rules
-  diagnose.js          diagnostics (never prints a secret)
-  src/
-    main.js            backend entry: API, settings, snapshot, five-minute polling
-    providers/         collectors, parsers and token refresh, pure where it counts
-    lib/               shared: error kinds, file/network IO, Windows Credential Manager (FFI)
-    frontend/          panel and settings pages; panel.js also owns window geometry,
-                       drag snapping, the tray and the context menu
-  test/                node --test suites
 ```
 
 ## Docs

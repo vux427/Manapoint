@@ -1,10 +1,8 @@
 # Manapoint for Herdr Desktop
 
-把 Manapoint 的七家/八項 AI 訂閱額度（Claude Code、Codex、Grok、Antigravity Gemini、Antigravity 3P、Muse Code、Cursor、opencode Go）直接內嵌在 [Herdr](https://herdr.dev) 桌面終端底部狀態列中。
+將 Manapoint 的 AI 訂閱用量顯示在 [Herdr](https://herdr.dev) 狀態列。顯示篩選只影響 Herdr，不會更改桌面取數設定。桌面端點回傳空清單時不會額外取數。
 
-Cursor 顯示每月訂閱用量，請在設定啟用 Cursor。Release 套件包含由同版原始碼重建的獨立 CLI；
-遠端一鍵安裝會下載並校驗最新 release。從原始碼安裝時，需先以 Windows 發布流程重建 CLI，
-再將 `manapoint/dist/manapoint-cli.exe` 複製到 `herdr-mod/mods/manapoint-status/bin/`。
+遠端安裝會下載最新發布版並驗證 SHA-256。原始碼安裝使用本機建置的同版本 ZIP 和 manifest，缺檔或雜湊不符時停止。
 
 ![Manapoint Herdr](https://raw.githubusercontent.com/vux427/Manapoint/master/docs/images/screenshot.webp)
 
@@ -21,7 +19,7 @@ Cursor 顯示每月訂閱用量，請在設定啟用 Cursor。Release 套件包�
   2. **📜 歷史**：完整搬遷用量歷史功能！支援依各家 Provider 篩選、時間區間（24 小時 / 3 天 / 7 天）篩選、即時重整與分頁瀏覽。
   3. **⚙ 設定**：可在 Herdr 介面內直接勾選／隱藏要顯示在底部狀態列的 AI Provider。
 - **無縫雙模式取數**：
-  1. **本機服務模式**：Manapoint 桌面版執行時，自動透過 `127.0.0.1:47901/v1/cards` 及 `/v1/history` 快速讀取（<10ms）。
+  1. **本機服務模式**：Manapoint 桌面版執行時，自動透過 `127.0.0.1:47901/v1/cards` 及 `/v1/history` 讀取資料。
   2. **獨立 CLI 模式**：即使 Manapoint 桌面版未啟動，模組會自動調用 `bin/manapoint-cli.exe` 執行無介面取數與歷史存取，完全不依賴主視窗啟動！
 
 ## 安裝
@@ -39,6 +37,7 @@ irm https://raw.githubusercontent.com/vux427/Manapoint/master/herdr-mod/install.
 在本地儲存庫的 PowerShell 中執行：
 
 ```powershell
+pwsh -File scripts/release.ps1
 powershell -ExecutionPolicy Bypass -File .\herdr-mod\install.ps1
 ```
 

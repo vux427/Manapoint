@@ -12,7 +12,7 @@
 // usage attempt, because the CLI itself may have refreshed concurrently. If a refresh
 // loses a race, the file is re-read and the winner's tokens are used.
 
-import { failed, notReady, transient } from "../lib/errors.js";
+import { failed, notReady, parseRefreshJson, transient } from "../lib/errors.js";
 import { exists, readText, replaceText, requestNoOrigin as request } from "../lib/io.js";
 import { claudeCredentials } from "../lib/paths.js";
 import { isBlank, isInteger, isObject, str } from "../lib/values.js";
@@ -101,8 +101,8 @@ async function refreshOnce(old) {
       headers: { "User-Agent": "claude-code/2.0.32" },
       form: refreshForm(old.refresh),
     });
-  } catch (err) {
-    throw transient(`Claude 換發連線失敗，稍後自動重試（${err.message}）`);
+  } catch {
+    throw transient("Claude 換發連線失敗，稍後自動重試");
   }
   if (res.status === 400 || res.status === 401) throw notReady(SIGN_IN_AGAIN);
   if (res.status < 200 || res.status >= 300) throw transient("Claude 換發失敗，稍後自動重試");
@@ -116,12 +116,7 @@ async function refreshOnce(old) {
  * missing expires_in keeps the old expiry rather than inventing one.
  */
 export function applyRefresh(old, responseJson, now) {
-  let root;
-  try {
-    root = JSON.parse(responseJson);
-  } catch (err) {
-    throw transient(`Claude 換發回應異常，稍後自動重試（${err.message}）`);
-  }
+  const root = parseRefreshJson("Claude", responseJson);
   const access = str(root?.access_token);
   if (!access) throw transient("Claude 換發回應缺少 access_token，稍後自動重試");
   const seconds = root.expires_in;

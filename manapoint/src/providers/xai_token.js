@@ -12,7 +12,7 @@
 // written back to where they came from — only the token fields — because xAI
 // invalidates the old refresh token and opencode would otherwise be signed out.
 
-import { failed, notReady, transient } from "../lib/errors.js";
+import { failed, notReady, parseRefreshJson, transient } from "../lib/errors.js";
 import { labelled } from "../lib/accounts.js";
 import { readText, replaceText, request } from "../lib/io.js";
 import * as opencodeDb from "../lib/opencode_db.js";
@@ -51,8 +51,8 @@ export async function accessToken(account) {
   let res;
   try {
     res = await request(TOKEN_URL, { method: "POST", form: refreshForm(account.refresh) });
-  } catch (err) {
-    throw transient(`xAI 換發連線失敗，稍後自動重試（${err.message}）`);
+  } catch {
+    throw transient("xAI 換發連線失敗，稍後自動重試");
   }
 
   if (res.status === 400 || res.status === 401) {
@@ -88,12 +88,7 @@ export const refreshForm = (refreshToken) => ({
 /** access_token is required; a missing refresh_token keeps the old one; a missing
  * expires_in counts as 3600 seconds, matching opencode. */
 export function applyRefresh(old, responseJson, now) {
-  let root;
-  try {
-    root = JSON.parse(responseJson);
-  } catch (err) {
-    throw transient(`xAI 換發回應異常，稍後自動重試（${err.message}）`);
-  }
+  const root = parseRefreshJson("xAI", responseJson);
   const access = str(root?.access_token);
   if (!access) throw transient("xAI 換發回應缺少 access_token，稍後自動重試");
   const expiresIn = isInteger(root.expires_in) ? Math.max(0, root.expires_in) : DEFAULT_EXPIRES_IN_SECONDS;

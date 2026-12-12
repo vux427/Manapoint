@@ -61,7 +61,7 @@ async function collectOne(account) {
           : "金鑰已失效，請在 opencode 重新登入",
     );
   }
-  if (res.status < 200 || res.status >= 300) throw statusError(res.status, res.text);
+  if (res.status < 200 || res.status >= 300) throw statusError(res.status);
   return parse(res.text, Date.now());
 }
 
@@ -228,7 +228,7 @@ async function consoleRoute(row, access) {
     },
   });
   if (res.status === 401) throw notReady("opencode console 登入已失效，請重新執行 opencode auth login");
-  if (res.status < 200 || res.status >= 300) throw statusError(res.status, res.text);
+  if (res.status < 200 || res.status >= 300) throw statusError(res.status);
   const route = consoleUsageRoute(parseJson(res.text));
   if (!route) throw failed("opencode console 設定裡沒有 Go 的推論閘道。");
   return route;

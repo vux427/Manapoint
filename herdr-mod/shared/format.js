@@ -1,3 +1,4 @@
+import { ALL_PROVIDERS } from "./providers.js";
 // Formatting helpers for Manapoint Herdr integration
 
 export const WARNING_AT = 60;
@@ -54,47 +55,11 @@ export function resetsInText(resetsAt, now = new Date()) {
   return `${Math.floor(deltaMs / DAY_MS)}d`;
 }
 
-export function providerShortName(id, fullName) {
-  switch (id) {
-    case "claude-code": return "Claude";
-    case "codex": return "Codex";
-    case "grok": return "Grok";
-    case "opencode-go": return "OpenCode";
-    case "antigravity-gemini": return "Gemini";
-    case "antigravity-3p": return "Agy 3P";
-    case "muse-code": return "Muse";
-    case "cursor": return "Cursor";
-    default: return fullName || id;
-  }
-}
-
-export function providerIcon(id) {
-  switch (id) {
-    case "claude-code": return "mods/manapoint-popup/icons/claude.svg";
-    case "codex": return "mods/manapoint-popup/icons/openai.svg";
-    case "grok": return "mods/manapoint-popup/icons/grok.svg";
-    case "opencode-go": return "mods/manapoint-popup/icons/opencode.svg";
-    case "antigravity-gemini": return "mods/manapoint-popup/icons/gemini.svg";
-    case "antigravity-3p": return "mods/manapoint-popup/icons/antigravity.svg";
-    case "muse-code": return "mods/manapoint-popup/icons/muse.svg";
-    case "cursor": return "mods/manapoint-popup/icons/cursor.svg";
-    default: return null;
-  }
-}
-
-export function providerBrandColor(id) {
-  switch (id) {
-    case "claude-code": return "#D97757";
-    case "codex": return "#10A37F";
-    case "grok": return "#E2E8F0";
-    case "opencode-go": return "#38BDF8";
-    case "antigravity-gemini": return "#60A5FA";
-    case "antigravity-3p": return "#A78BFA";
-    case "muse-code": return "#0866FF";
-    case "cursor": return "#E2E8F0";
-    default: return "#94A3B8";
-  }
-}
+const provider = (id) => ALL_PROVIDERS.find((p) => p.id === id);
+export const providerShortName = (id, fullName) => provider(id)?.short ?? (fullName || id);
+export const providerIcon = (id) => provider(id)?.icon ?? null;
+export const providerBrandColor = (id) => provider(id)?.color ?? "#94A3B8";
+export const windowTag = (w) => [w.account, w.quotaGroup].filter(Boolean).map((v) => "[" + v + "] ").join("");
 
 export function cardWorstPercent(card) {
   if (!card || !card.windows || card.windows.length === 0) return null;

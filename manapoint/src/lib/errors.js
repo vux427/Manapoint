@@ -33,18 +33,17 @@ export function asCollectError(err) {
     }
     return err;
   }
-  return failed(err && err.message ? err.message : String(err));
+  return failed("讀取用量時發生未預期的錯誤");
 }
 
 /** Timeouts, connection problems and 429 are temporary; any other status is hard. */
-export function statusError(status, body) {
+export function statusError(status) {
   const err =
     status === 429
       ? transient("請求太頻繁，顯示上次數字，稍後自動重試")
       : failed(`連線失敗：${status}`);
-  // Kept off the card (it can be long and English) but available to diagnostics;
-  // usage and billing error bodies carry reasons, never tokens.
-  err.detail = typeof body === "string" ? body.slice(0, 300) : null;
+  err.status = status;
+  err.detail = null;
   return err;
 }
 
@@ -61,9 +60,18 @@ export function parseJson(text) {
   } catch (err) {
     if (/unexpected end of json input/i.test(err?.message ?? "")) {
       const truncated = transient("額度讀取中斷，顯示上次數字，稍後自動重試");
-      truncated.detail = `JSON.parse: ${err.message}`;
+      truncated.detail = "Unexpected end of JSON input";
       throw truncated;
     }
-    throw failed(`回應格式不符：${err.message}`);
+    throw failed("回應格式不符");
+  }
+}
+
+/** OAuth responses may contain secrets even when the body is malformed. */
+export function parseRefreshJson(provider, text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw transient(`${provider} 換發回應異常，稍後自動重試`);
   }
 }

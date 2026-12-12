@@ -48,9 +48,8 @@ const SIGN_IN_AGAIN = "Antigravity 登入已失效，請開啟 Antigravity 或�
 const minted = new Map();
 
 /**
- * Every Antigravity login on this machine: `agy`'s own (the keyring), then any the
- * opencode-antigravity-multi-auth plugin keeps in %APPDATA%opencode * antigravity-accounts.json ({ accounts: [{ refreshToken, email }] }). The same
- * refresh token in both places is one account.
+ * Prefer agy keyring, then OpenCode, then the multi-account plugin.
+ * A refresh token shared by multiple sources identifies one account.
  */
 export async function listAccounts() {
   let keyringError = null;

@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'diagnose-quotas.ps1') -SkipAntigravity -SkipMuse | Out-Null
 
 # The source fixture includes the kinds of secrets returned by both login APIs.
-# Only field types and quota vocabulary may survive diagnostic serialization.
+# Only known quota fields and status flags may survive serialization.
 $fixture = @{
     status = 200
     data = [pscustomobject]@{
@@ -31,4 +31,25 @@ $json = Get-SafeQuotaSummary $fixture | ConvertTo-Json -Depth 14
 if ($json.Contains('synthetic-access-secret')) { throw 'A malformed fraction leaked a secret' }
 $safeError = Get-SafeQuotaSummary @{ status = 403; error = 'request-failed' }
 if ($safeError.status -ne 403 -or $safeError.Contains('shape')) { throw 'HTTP error was not sanitized' }
-Write-Output 'Quota diagnostic redaction tests passed.'
+$fixture.data.groups = @([pscustomobject]@{
+    'synthetic-key' = 123
+    name = 'synthetic-name'
+    displayName = 'synthetic-account'
+    buckets = @([pscustomobject]@{
+        id = 'synthetic-id'; bucketId = 'synthetic-key'; disabled = 'synthetic-status'
+        window = 'synthetic-window'; displayName = 'synthetic-name'
+        remaining = @{ case = @('remainingFraction','synthetic-value'); value = 'synthetic-number' }
+    })
+})
+foreach ($inputData in @($fixture, @{ status = 'synthetic-code'; error = 'synthetic-error' })) {
+    if ((Get-SafeQuotaSummary $inputData | ConvertTo-Json -Depth 14).Contains('synthetic-')) {
+        throw 'Unexpected diagnostic metadata'
+    }
+}
+$probe = Get-Content -LiteralPath "$PSScriptRoot/diagnose-quotas.ps1" -Raw
+$collector = Get-Content -LiteralPath "$PSScriptRoot/../manapoint/src/providers/antigravity.js" -Raw
+foreach ($name in 'CLI_AGENT','HUB_AGENT','DAILY_HOST','PLAIN_HOST') {
+    $value = [regex]::Match($collector, ('const ' + $name + ' = "([^"]+)"')).Groups[1].Value
+    if (-not $value -or -not $probe.Contains($value)) { throw "Quota diagnostic is out of sync with $name" }
+}
+Write-Output 'Quota diagnostic redaction and client checks passed.'

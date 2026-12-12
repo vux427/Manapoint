@@ -1,0 +1,122 @@
+import { it } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { tmpdir } from "node:os";
+import { runInNewContext } from "node:vm";
+import { buildHerdr } from "../../scripts/build-herdr.mjs";
+import { all, descriptor } from "../src/providers/registry.js";
+import { payload } from "../src/lib/local_api.js";
+import { materializeFixture } from "../src/lib/fixture.js";
+import { renderPanel } from "../src/frontend/panel_renderer.js";
+import { THEMES } from "../src/frontend/themes.js";
+import { ICONS } from "../src/frontend/icons.js";
+import { defaults } from "../src/lib/settings.js";
+
+const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
+const clock = Date.UTC(2030, 0, 1);
+const fixture = (name) => materializeFixture(JSON.parse(read("./fixtures/" + name + ".json")), clock);
+const cards = fixture("multi-account");
+
+it("stages self-contained Herdr catalogs with each mod's own assets", async (t) => {
+  const ids = all().map((provider) => provider.id);
+  assert.equal(new Set(ids).size, ids.length);
+  const temp = mkdtempSync(join(tmpdir(), "manapoint-stage-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  buildHerdr(temp, import.meta.filename);
+  assert.ok(existsSync(join(temp, "mods/manapoint-status/bin/manapoint-cli.exe")));
+  for (const mod of ["manapoint-popup", "manapoint-status"]) {
+    const base = join(temp, "mods", mod);
+    const format = await import(pathToFileURL(join(base, "format.js")));
+    const { ALL_PROVIDERS } = await import(pathToFileURL(join(base, "providers.js")));
+    assert.deepEqual(ALL_PROVIDERS.map((p) => p.id), all().map((p) => p.id));
+    for (const provider of all()) {
+      const { badge, kinds, id } = descriptor(provider);
+      assert.ok((badge.icon && ICONS[badge.icon]) || badge.text);
+      assert.ok(kinds.length && new Set(kinds).size === kinds.length);
+      assert.equal(format.providerIcon(id), "mods/" + mod + "/icons/" + provider.herdr.icon + ".svg");
+      assert.ok(existsSync(join(temp, format.providerIcon(id))));
+    }
+    const rows = format.historyRows([{ timestamp: clock, cards }], "", 7, clock);
+    const argon = rows.find((row) => row.window?.quotaGroup === "Argon");
+    assert.equal(format.windowTag(argon.window), "[agy] [Argon] ");
+  }
+});
+
+it("accepts empty Herdr feeds and display preferences without invoking the global CLI setter", async (t) => {
+  const state = new Map();
+  const calls = [];
+  const context = {
+    appHome: () => "X:/isolated", shared: (key) => state.get(key),
+    setShared: (key, value) => state.set(key, value),
+    exec: async (file, args) => {
+      calls.push([file, ...args]);
+      return { code: 0, stdout: JSON.stringify({ cards, history: [] }), stderr: "private" };
+    },
+    fetch: async () => ({ ok: true, json: async () => ({ cards: [], history: [] }) }),
+  };
+  globalThis.modHost = context;
+  t.after(() => { delete globalThis.modHost; });
+  const source = read("../../herdr-mod/shared/data.js")
+    .replace(/import (\{.*\}) from "herdr";/, "const $1 = globalThis.modHost;")
+    .replace("await fetch(", "await globalThis.modHost.fetch(");
+  const mod = await import("data:text/javascript," + encodeURIComponent(source));
+  assert.deepEqual(await mod.fetchCards(), []);
+  assert.deepEqual(await mod.fetchUsageHistory(), []);
+  await mod.saveEnabledProviders([]);
+  assert.deepEqual(state.get("manapoint.enabledProviders"), []);
+  assert.deepEqual(calls, []);
+  context.fetch = async () => ({ ok: false });
+  const first = mod.fetchCards();
+  assert.equal(first, mod.fetchCards());
+  assert.deepEqual(await first, cards);
+  await mod.fetchUsageHistory();
+  const cli = "X:/isolated/mods/manapoint-status/bin/manapoint-cli.exe";
+  assert.deepEqual(calls, [[cli, "--deadline", "15000"], [cli, "--history"]]);
+  assert.ok(!JSON.stringify([...state]).includes("private"));
+});
+
+it("renders widget quota pools without account labels and honors Muse switches", () => {
+  const target = {};
+  const host = { document: { getElementById: () => target }, show_muse_code_rolling: false };
+  runInNewContext(read("../icue-widget/scripts/main.js"), host);
+  const muse = { id: "muse-code", windows: [{ kind: "Rolling", percent: 99 }, { kind: "Weekly", percent: 98 }] };
+  host.render(payload([...cards, muse]));
+  assert.match(target.innerHTML, /Argon/);
+  assert.match(target.innerHTML, /98%/);
+  assert.doesNotMatch(target.innerHTML, /99%|b@example.com|agy/);
+});
+
+function element() {
+  return {
+    children: [], dataset: {}, setAttribute() {}, style: { setProperty() {} }, classList: { add() {} },
+    appendChild(child) { this.children.push(child); },
+    append(...children) { this.children.push(...children); },
+    replaceChildren(next) { this.children = next.children; },
+  };
+}
+const nodes = (node) => [node, ...node.children.flatMap(nodes)];
+
+it("uses the real panel renderer for every theme, account, pool, reset and projection", (t) => {
+  globalThis.document = {
+    createElement: element, createElementNS: element, createDocumentFragment: element,
+    createTextNode: (textContent) => ({ ...element(), textContent }),
+  };
+  t.after(() => { delete globalThis.document; });
+  for (const theme of THEMES) {
+    const host = element();
+    const render = (list) => renderPanel(element(), host, list, { ...defaults(), themeName: theme.name }, new Date(clock));
+    render(cards);
+    const content = nodes(host);
+    assert.ok(content.some((n) => n.textContent === "Argon"));
+    assert.ok(content.some((n) => n.textContent === "agy" || n.dataset.account === "agy"));
+    const resets = content.filter((n) => n.className === "meter__reset");
+    if (theme.meterStyle !== "text") assert.equal(resets.length, cards.flatMap((c) => c.windows).length);
+    assert.ok(resets.every((n) => n.textContent && n.textContent !== "now"));
+    render(fixture("projection"));
+    assert.ok(nodes(host).some((n) => n.title?.includes("2h")));
+    render([]);
+    assert.deepEqual(host.children, []);
+  }
+});

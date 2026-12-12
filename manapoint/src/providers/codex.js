@@ -48,7 +48,7 @@ async function collectOpencode(login) {
   if (!accountId) throw notReady("opencode 的 ChatGPT 登入缺少帳號資訊，請在 opencode 重新登入");
   const res = await fetchUsage({ access, accountId });
   if (res.status === 401 || res.status === 403) throw notReady("opencode 的 ChatGPT 登入已失效，請在 opencode 重新登入");
-  if (res.status < 200 || res.status >= 300) throw statusError(res.status, res.text);
+  if (res.status < 200 || res.status >= 300) throw statusError(res.status);
   return parse(res.text, Date.now());
 }
 
@@ -60,7 +60,7 @@ async function collectCli() {
   if (res.status === 401 || res.status === 403) {
     res = await fetchUsage(await refreshForRetry(creds.access));
   }
-  if (res.status < 200 || res.status >= 300) throw statusError(res.status, res.text);
+  if (res.status < 200 || res.status >= 300) throw statusError(res.status);
   return { ...parse(res.text, Date.now()), identity: creds.accountId };
 }
 

@@ -1,39 +1,7 @@
 # Manapoint (tinyjs) frontend/backend contract
 
-**This file is the single source of truth. FROZEN — only the owner may change it.**
-
-If you need a rule this contract does not state: **stop and report. Do not invent one**,
-even a sensible one. An invented rule is never seen by the other side of the seam.
-
----
-
-## 0. Layout and ownership
-
-```
-manapoint/
-  CONTRACT.md            <- this file (owner)
-  tinyjs.json            <- app manifest (window chrome, activation, version)
-  diagnose.js            <- safe-to-paste diagnostics (no secrets printed)
-  icon.png               <- app icon (tinyjs.json "icon")
-  icue-widget/           <- iCUE LCD companion; reads the loopback feed of src/lib/local_api.js
-  ../herdr-mod/          <- Herdr desktop embedded companion mod (status bar + popup); reads /v1/cards or runs src/cli.js
-  src/
-    cli.js               <- headless CLI collector for companions (tjs run src/cli.js)
-    main.js              <- backend entry: tiny.api handlers + polling (owner)
-    lib/                 <- backend: pure shared rules, plus the IO modules io, keyring, opencode_db, local_api, relaunch
-    providers/           <- backend: registry.js (ids, badges, order; register providers here), model.js, one collector (+ token module) per vendor
-    frontend/            <- the pages; tinyjs serves this directory as file://
-      index.html         <- owner: panel DOM skeleton
-      panel.js           <- owner: render, window geometry, drag/snap, tray, menus
-      snap.js            <- owner: pure snapping geometry
-      icons.js           <- done, read-only
-      themes.js          <- package A
-      format.js          <- package B
-      settings.html/css/js <- package C
-      panel.css, panel.preview.html <- package D
-      tray.png, tray-warning.png, tray-critical.png <- tray icons by level (tray.set needs a real file path)
-  test/                  <- node --test suites for every pure module
-```
+Runtime interfaces for the desktop, CLI and companions. See [AGENTS.md](../AGENTS.md) for task entry points.
+Validate changes with `pwsh -File scripts/check.ps1` from the repository root.
 
 The backend runs on txiki.js, not Node: no npm packages, no Node builtins.
 `src/frontend/` is **not** copied into the backend bundle, so the backend must never
@@ -81,6 +49,7 @@ reset. Both are absent when there is no rising trend or no `resetsAt`.
 {
   id: "claude-code",
   name: "Claude Code",
+  kinds: ["Rolling", "Weekly"],
   credentialHint: "Claude Code 登入狀態",
   badge: { icon: "Claude" | null, text: null | "X", background: "#D97757", foreground: "#FFFFFF" }
 }
@@ -90,8 +59,8 @@ reset. Both are absent when there is no rising trend or no `resetsAt`.
 `{ d, rule }` where `rule` is used directly as the SVG `fill-rule`. When `icon` is null,
 render `badge.text` instead.
 
-Provider ids are fixed: `opencode-go`, `claude-code`, `codex`, `grok`,
-`antigravity-gemini`, `antigravity-3p`, `muse-code`, `cursor`. The two Antigravity ids are one subscription
+Stable provider ids, display order, supported kinds and companion metadata live in
+`src/providers/registry.js`. The two Antigravity ids are one subscription
 with independent quota pools. Gemini's base pool and Argon share the Gemini card;
 Claude/GPT retains its own card. Both cards share one badge.
 
@@ -120,8 +89,9 @@ never both non-null.
   panelOpacity: 0.85,        // 0.30-1.0
   enabledProviders: ["opencode-go", ...] | null,   // null = all enabled
   providerOrder: ["opencode-go", ...] | null,
+  historyIntervalMinutes: 5,  // integer 1–1440
   alerts: true,               // notify on crossing 80% / 95%, or a reset after being high
-  visibleWindows: { [providerId]: UsageWindowKind[] } | null,  // null = all visible; panel and tray obey it, the endpoint serves full cards
+  visibleWindows: { [providerId]: UsageWindowKind[] } | null,  // null = all visible; panel and tray obey it, /v1/usage serves full cards
 }
 ```
 
@@ -152,6 +122,9 @@ const off = tiny.api.on("cards", (cards) => { /* payload is the argument itself 
 | `set_auto_start` | `{ enabled }` | `{ enabled: bool, error: string | null }` |
 | `set_alerts` | `{ enabled }` | `AppSettings` |
 | `set_visible_windows` | `{ id, kinds: UsageWindowKind[] }` | `AppSettings` |
+| `get_usage_history` | — | `Sample[]`, oldest first |
+| `set_history_interval` | `{ minutes }` | `AppSettings`, reschedules recording on change |
+| `install_herdr_mod` | — | `{ ok: true }` or rejection |
 | `get_update` | — | `UpdateInfo | null` |
 | `check_update` | — | `{ available: bool, current, latest, notes? }` |
 | `install_update` | — | `true`; the app then quits and relaunches as the new version |
@@ -175,11 +148,21 @@ Window control is **not** part of this API. The panel page drives its own window
 |---|---|
 | `cards` | `CardState[]` — pushed at startup, after each 5-minute poll, on every restack and after `set_visible_windows`; `refresh` returns its cards without pushing |
 | `settings` | `AppSettings` — pushed when settings change in any window |
+| `usage_history` | `{ timestamp }` after successful recording |
 | `update` | `UpdateInfo` — pushed when a newer release is found |
 
 ---
 
-## 3. Theme object (produced by package A, consumed by C and D)
+### 2.1 Archive and companions
+
+- `Sample` is `{ timestamp, cards }` (Unix ms). Keep seven days in `%APPDATA%/Manapoint/usage-history.json`, prune on read and recording. Serialize desktop edits and replace atomically. Record on launch and after the configured interval from completion. Join concurrent polls, skip missed intervals.
+- Include all windows of enabled cards, even hidden ones. Keep id, name, note/error and window kind, used percent, resetsAt, optional account and quotaGroup. Exclude badges, projections and credentials.
+- Panel and tray open one `history.html`. Show remaining percent (100 − used), newest first, 100 rows per page, local times and filters including historical providers.
+- Loopback GET `/v1/usage` includes badges and all windows without account labels. `/v1/cards` includes badges and account labels with panel visibility. Neither includes projections. `/v1/history` serves the archive. All three allow cross-origin reads. Set `MANAPOINT_LOCAL_API=0` to disable.
+- CLI `--deadline <ms>` (1000–120000, default 25000) returns panel cards plus alerts. It records only when due. `--history` and `--set-enabled-providers <csv>` never poll. Empty CSV disables all. Desktop edits re-read saved preferences before writing. Separate processes have no shared write lock.
+- Herdr display filters are independent of desktop collection. A valid empty feed is authoritative.
+
+## 3. Theme object
 
 `src/frontend/themes.js` exports:
 
@@ -215,12 +198,12 @@ Every theme object has these fields — **all required, names must not change**:
 }
 ```
 
-The five themes, in order: 石墨, 魔力, 終端, 精簡, 紙白. Values are frozen — the contrast
-test in `test/themes.test.mjs` is the guard, so recompute a colour rather than lower a threshold.
+The five themes, in order: 石墨, 魔力, 終端, 精簡, 紙白. Check contrast with
+the test in `test/themes.test.mjs` before changing colours.
 
 ---
 
-## 4. Presentation rules (implemented by package B, consumed by C and D)
+## 4. Presentation rules
 
 Pure functions exported from `src/frontend/format.js`. No side effects, no DOM.
 
@@ -242,10 +225,9 @@ Pure functions exported from `src/frontend/format.js`. No side effects, no DOM.
 
 ---
 
-## 5. Panel DOM skeleton (owner-produced; package D writes CSS only)
+## 5. Panel DOM skeleton
 
-`src/frontend/panel.js` guarantees this structure and these class names.
-Package D writes `src/frontend/panel.css` only — **do not touch index.html or panel.js**.
+`src/frontend/panel_renderer.js` generates this structure and these class names.
 
 ```html
 <div id="panel"
@@ -301,7 +283,7 @@ Package D writes `src/frontend/panel.css` only — **do not touch index.html or 
 </div>
 ```
 
-### 5.1 CSS custom properties (set inline on `#panel` by panel.js)
+### 5.1 CSS custom properties (set inline on `#panel` by panel_renderer.js)
 
 ```
 --panel, --panel-alpha, --accent, --text-primary, --text-secondary,
@@ -338,19 +320,3 @@ labelled with the pool name, so Gemini 5h + weekly + Argon weekly occupies one r
 Panel chrome: 10px radius, 1px border (`--border`), padding `13px 11px`,
 background `--panel` at `--panel-alpha` opacity (`color-mix` or rgba, either is fine).
 `body` must be fully transparent — the window itself is transparent and undecorated.
-
----
-
-## 6. Hard rules (all packages)
-
-- **No commit, no push, no branches.**
-- **Stay out of**: `src/main.js`, `src/lib/**`, `src/providers/**`,
-  `src/frontend/index.html`, `src/frontend/panel.js`, `src/frontend/icons.js`,
-  and anything outside `manapoint/`.
-- **Do not read files outside the repo**; skip the `@RTK.md` reference in CLAUDE.md.
-- **No npm dependencies**, no `package.json`, no CDN. Everything is a native ES module
-  loaded directly by the browser; there is no build step.
-- **Do not swallow errors**; do not ship `TODO`s.
-- Code comments in **English**, explaining *why* not *what*. (User-visible product
-  strings — UI labels, messages shown in the app — stay Traditional Chinese.)
-- Write the REPORT file in English. Reply with the REPORT file path only.

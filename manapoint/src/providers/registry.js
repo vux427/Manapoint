@@ -23,6 +23,8 @@ const badge = (icon, background, foreground) => ({ icon, text: null, background,
 const PROVIDERS = [
   {
     id: "opencode-go",
+    kinds: ["Rolling", "Weekly", "Monthly"],
+    herdr: { short: "OpenCode", icon: "opencode", color: "#38BDF8" },
     name: "opencode Go",
     credentialHint: "Go 金鑰或 OpenCode Console 登入",
     badge: badge("OpenCode", "#F2F2F2", ON_LIGHT),
@@ -30,6 +32,8 @@ const PROVIDERS = [
   },
   {
     id: "claude-code",
+    kinds: ["Rolling", "Weekly"],
+    herdr: { short: "Claude", icon: "claude", color: "#D97757" },
     name: "Claude Code",
     credentialHint: "Claude Code 登入狀態",
     badge: badge("Claude", "#D97757", ON_DARK),
@@ -37,6 +41,8 @@ const PROVIDERS = [
   },
   {
     id: "codex",
+    kinds: ["Rolling", "Weekly", "Monthly"],
+    herdr: { short: "Codex", icon: "openai", color: "#10A37F" },
     name: "Codex",
     credentialHint: "Codex CLI 登入狀態",
     badge: badge("OpenAI", "#000000", ON_DARK),
@@ -44,6 +50,8 @@ const PROVIDERS = [
   },
   {
     id: "grok",
+    kinds: ["Weekly", "Monthly"],
+    herdr: { short: "Grok", icon: "grok", color: "#E2E8F0" },
     name: "Grok",
     credentialHint: "Pi 或 OpenCode 的 xAI 訂閱登入",
     badge: badge("Grok", "#1A1A1A", ON_DARK),
@@ -51,6 +59,8 @@ const PROVIDERS = [
   },
   {
     id: "antigravity-gemini",
+    kinds: ["Rolling", "Weekly"],
+    herdr: { short: "Gemini", icon: "gemini", color: "#60A5FA" },
     name: antigravity.GEMINI_NAME,
     credentialHint: "Antigravity 登入狀態",
     badge: badge("Antigravity", GOOGLE_BLUE, ON_DARK),
@@ -58,6 +68,8 @@ const PROVIDERS = [
   },
   {
     id: "antigravity-3p",
+    kinds: ["Rolling", "Weekly"],
+    herdr: { short: "Agy 3P", icon: "antigravity", color: "#A78BFA" },
     name: antigravity.THIRD_PARTY_NAME,
     credentialHint: "Antigravity 登入狀態",
     badge: badge("Antigravity", GOOGLE_BLUE, ON_DARK),
@@ -65,6 +77,8 @@ const PROVIDERS = [
   },
   {
     id: "muse-code",
+    kinds: ["Rolling", "Weekly"],
+    herdr: { short: "Muse", icon: "muse", color: "#0866FF" },
     name: muse.PROVIDER_NAME,
     credentialHint: "Muse Code CLI 登入狀態（muse login）",
     badge: { icon: null, text: "M", background: "#0866FF", foreground: ON_DARK },
@@ -72,6 +86,8 @@ const PROVIDERS = [
   },
   {
     id: "cursor",
+    kinds: ["Monthly"],
+    herdr: { short: "Cursor", icon: "cursor", color: "#E2E8F0" },
     name: cursor.PROVIDER_NAME,
     credentialHint: "Cursor 桌面程式或 cursor-agent login 的本機登入",
     badge: badge("Cursor", "#14120B", ON_DARK),
@@ -79,8 +95,8 @@ const PROVIDERS = [
   },
 ];
 
-/** The wire shape: everything but the collector. */
-export const descriptor = ({ id, name, credentialHint, badge }) => ({ id, name, credentialHint, badge });
+/** The wire shape: exclude host-specific styling and collectors. */
+export const descriptor = ({ id, name, credentialHint, badge, kinds }) => ({ id, name, credentialHint, badge, kinds });
 
 export const all = () => PROVIDERS;
 export const byId = (id) => PROVIDERS.find((p) => p.id === id) ?? null;

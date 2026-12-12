@@ -1,6 +1,6 @@
 // Persisted user preferences (CONTRACT.md §1.5), in %APPDATA%\Manapoint\settings.json.
 
-import { readText, writeText } from "./io.js";
+import { readText, writeAtomicText } from "./io.js";
 import { appDataDir } from "./paths.js";
 import { clamp, isNumber } from "./values.js";
 
@@ -28,7 +28,7 @@ export function defaults() {
   };
 }
 
-const idList = (v) => (Array.isArray(v) && v.every((x) => typeof x === "string") ? v : null);
+const idList = (v) => (Array.isArray(v) && v.every((x) => typeof x === "string") ? [...new Set(v)] : null);
 
 /** Anything but an array means "never narrowed": every kind stays visible. */
 const visibleKinds = (v) => (Array.isArray(v) ? v.filter((x) => VISIBLE_KINDS.includes(x)) : [...VISIBLE_KINDS]);
@@ -64,21 +64,26 @@ export function normalize(raw) {
 
 const file = () => appDataDir() + "/settings.json";
 
-export async function load() {
+export async function load(fallback = defaults()) {
   const text = await readText(file());
-  if (text === null) return defaults();
+  if (text === null) return { ...fallback };
   try {
     return normalize(JSON.parse(text));
   } catch {
-    return defaults();
+    return { ...fallback };
   }
 }
 
-/** Write failures are logged, not fatal; the next change tries again. */
-export async function save(settings) {
-  try {
-    await writeText(file(), JSON.stringify(settings, null, 2));
-  } catch (err) {
-    console.error("[manapoint] settings not saved:", err?.message ?? err);
-  }
+// Serialize edits in this process. Re-read for sequential edits from other clients.
+let pending = Promise.resolve();
+export function update(edit, current = defaults()) {
+  const result = pending.then(async () => {
+    const next = await load(current);
+    edit(next);
+    const settings = normalize(next);
+    if (globalThis.tjs) await writeAtomicText(file(), JSON.stringify(settings, null, 2));
+    return settings;
+  });
+  pending = result.catch(() => {});
+  return result;
 }

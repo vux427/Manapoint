@@ -2,7 +2,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, agents, theme, run, window, keys, shared, openOverlay } from "herdr";
+import { spaces, agents, theme, run, window, keys, checking, shared, openOverlay } from "herdr";
 import { fetchCards } from "./data.js";
 import {
   percentText,
@@ -12,6 +12,7 @@ import {
   shortLabel,
   resetsInText,
   providerShortName,
+  windowTag,
   providerIcon,
   providerBrandColor,
   cardWorstPercent,
@@ -21,6 +22,7 @@ import {
 
 export default class ManapointStatus extends View {
   init(_props, cx) {
+    if (checking()) return;
     // Initial fetch on mod load
     cx.spawn(async () => {
       await fetchCards();
@@ -150,7 +152,7 @@ export default class ManapointStatus extends View {
               // Build tooltip summary
               const details = (c.windows ?? [])
                 .map((w) => {
-                  const tag = w.quotaGroup ? `[${w.quotaGroup}] ` : (w.account ? `[${w.account}] ` : "");
+                  const tag = windowTag(w);
                   const r = w.resetsAt ? ` (${resetsInText(w.resetsAt)} 後重置)` : "";
                   return `${tag}${shortLabel(w.kind)}: ${percentText(w.percent)}${r}`;
                 })

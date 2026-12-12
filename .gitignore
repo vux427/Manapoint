@@ -6,7 +6,7 @@ dist/
 # Packaged iCUE widget (build artifact; the release page carries it)
 manapoint/icue-widget/*.icuewidget
 
-# Node (only ever used to run the tests; the app ships no npm dependencies)
+# Node development tools
 node_modules/
 npm-debug.log*
 
@@ -24,3 +24,5 @@ usage-snapshot.json
 usage-history.json
 settings.json
 *.env
+trend.json
+herdr-mod/mods/*/bin/

@@ -8,6 +8,7 @@ iCUE 5.47 以上，以及一台有 LCD 的 Corsair 設備
 ## 打包與安裝
 
 ```sh
+node scripts/sync-icue.mjs  # 從專案根目錄同步服務清單及圖示
 npm install -g icuewidget-cli
 cd manapoint/icue-widget
 icuewidget package .
@@ -33,7 +34,7 @@ Invoke-RestMethod http://127.0.0.1:47901/v1/usage | ConvertTo-Json -Depth 5
 - LCD 顯示 offline：先確認 Manapoint 新版有在跑，再確認上面的 URL 打得開。
 - Port 被佔用：設環境變數 `MANAPOINT_LOCAL_API_PORT` 換 port，widget 設定裡的端點 URL 跟著改。
 - 不想開這個端點：設 `MANAPOINT_LOCAL_API=0`（端點只綁 loopback，本來就只聽本機）。
-- 端點是唯讀的，只吐百分比與重置時間，沒有任何憑證。
+- 端點是唯讀的，`/v1/usage` 提供完整額度、池名與卡片狀態，不含帳號欄位。`/v1/cards` 與 `/v1/history` 可能含帳號標籤。
 
 ## 檔案
 

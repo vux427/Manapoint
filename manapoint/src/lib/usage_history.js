@@ -1,3 +1,4 @@
+import { usageCard } from "./usage_card.js";
 import { readText, writeAtomicText } from "./io.js";
 import { appDataDir } from "./paths.js";
 
@@ -12,14 +13,7 @@ export function prune(entries, now = Date.now()) {
 export function snapshot(cards, now = Date.now()) {
   return {
     timestamp: now,
-    cards: cards.map((c) => ({
-      id: c.id, name: c.name, note: c.note ?? null, error: c.error ?? null,
-      windows: c.windows.map((w) => ({
-        kind: w.kind, percent: w.percent, resetsAt: w.resetsAt ?? null,
-        ...(typeof w.account === "string" ? { account: w.account } : {}),
-        ...(typeof w.quotaGroup === "string" ? { quotaGroup: w.quotaGroup } : {}),
-      })),
-    })),
+    cards: cards.map((c) => usageCard(c, true)),
   };
 }
 
@@ -29,8 +23,8 @@ export async function load(now = Date.now()) {
   try {
     const parsed = JSON.parse(text);
     return prune(Array.isArray(parsed) ? parsed : [], now);
-  } catch (err) {
-    console.error("[manapoint] usage history not loaded:", err?.message ?? err);
+  } catch {
+    console.error("[manapoint] invalid usage history");
     return [];
   }
 }
