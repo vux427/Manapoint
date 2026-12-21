@@ -50,11 +50,32 @@ describe("Claude", () => {
     assert.equal(u.windows[0].resetsAt, "2026-09-05T12:00:00.469Z");
   });
 
-  it("allows a null reset, rejects missing or null windows", () => {
+  it("allows a null reset, rejects missing or null weekly windows", () => {
     const u = claude.parse(`{"five_hour":{"utilization":2.5,"resets_at":null},"seven_day":{"utilization":0,"resets_at":null}}`, at);
     assert.equal(u.windows[0].resetsAt, null);
     assert.throws(() => claude.parse(`{"five_hour":{"utilization":5,"resets_at":null}}`, at), /seven_day/);
     assert.throws(() => claude.parse(`{"five_hour":null,"seven_day":null}`, at));
+    assert.throws(() => claude.parse(`{"five_hour":"bad","seven_day":{"utilization":1,"resets_at":null}}`, at), /five_hour/);
+  });
+
+  it("omits five_hour when absent or null so weekly and Fable usage still display", () => {
+    for (const payload of [
+      { seven_day: { utilization: 12, resets_at: "2026-09-11T09:00:00+08:00" } },
+      { five_hour: null, seven_day: { utilization: 12, resets_at: "2026-09-11T09:00:00+08:00" } },
+    ]) {
+      const u = claude.parse(JSON.stringify(payload), at);
+      assert.deepEqual(kinds(u), ["Weekly"]);
+      assert.deepEqual(u.windows.map((w) => w.percent), [12]);
+      assert.equal(u.windows[0].resetsAt, "2026-09-11T01:00:00.000Z");
+    }
+
+    const withFable = claude.parse(JSON.stringify({
+      five_hour: null,
+      seven_day: { utilization: 29, resets_at: "2026-11-20T08:59:59+08:00" },
+      limits: [scoped(51)],
+    }), at);
+    assert.deepEqual(kinds(withFable), ["Weekly", "Weekly"]);
+    assert.deepEqual(withFable.windows.map((w) => [w.percent, w.quotaGroup ?? null]), [[29, null], [51, "Fable"]]);
   });
 
   // Public OAuth limits[] shape, with percentages matching the /usage reference.

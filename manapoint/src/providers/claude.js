@@ -21,9 +21,10 @@ import { ROLLING, WEEKLY, usage, usageWindow } from "./model.js";
 export const PROVIDER_NAME = "Claude Code";
 const USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 
+// Plans without a five-hour cap omit `five_hour` (or return null), so it is optional.
 const WINDOW_MAP = [
-  ["five_hour", ROLLING],
-  ["seven_day", WEEKLY],
+  ["five_hour", ROLLING, true],
+  ["seven_day", WEEKLY, false],
 ];
 
 const fetchUsage = (token) =>
@@ -71,12 +72,14 @@ async function collectCli() {
 /** Parse `GET /api/oauth/usage`. Pure, no IO. */
 export function parse(json, collectedAt) {
   const root = parseJson(json);
-  const windows = WINDOW_MAP.map(([key, kind]) => {
-    const w = isObject(root) ? root[key] : null;
+  const windows = [];
+  for (const [key, kind, optional] of WINDOW_MAP) {
+    const w = isObject(root) ? root[key] : undefined;
+    if (optional && (w === undefined || w === null)) continue;
     if (!isObject(w)) throw failed(`Claude usage 回應缺少 '${key}' 窗口。`);
     // Claude returns a null reset time for some windows.
-    return usageWindow(kind, number(w, "utilization", "Claude usage"), optionalIso(w, "resets_at"));
-  });
+    windows.push(usageWindow(kind, number(w, "utilization", "Claude usage"), optionalIso(w, "resets_at")));
+  }
 
   // Fable's included weekly allowance lives in limits[], alongside the legacy
   // account-wide windows. It is optional and already expressed as a percentage.

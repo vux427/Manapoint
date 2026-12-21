@@ -81,6 +81,7 @@ CLI 本身也不輪詢配額，只在撞上限時處理 `account_rate_limit` 錯
 - 請求：`GET https://api.anthropic.com/api/oauth/usage`，附
   `anthropic-beta: oauth-2025-04-20`
 - 提供 5 小時 / 每週總用量，另從 `limits[]` 取 Fable 的獨立每週額度：
+  沒有 5 小時上限的方案會省略 `five_hour` 或回傳 `null`，此時只隱藏 5H 窗口、保留每週（與 Fable）額度；`seven_day` 仍為必要欄位。
   `kind: "weekly_scoped"`、`group: "weekly"`，模型名稱為
   `scope.model.display_name`（`Fable` 或帶版本的 Fable 名稱），用量為 `percent`
   （已是 0–100，無須乘 100），重置時間為 `resets_at`。
