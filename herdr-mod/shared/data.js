@@ -1,6 +1,9 @@
 import { exec, appHome, shared, setShared } from "herdr";
 
 const pending = new Map();
+// Herdr rewrites all shared state to disk on every change, so the multi-megabyte
+// history stays in this module instead.
+let history = [];
 
 async function load(field) {
   try {
@@ -21,15 +24,18 @@ async function load(field) {
 function refresh(field) {
   if (pending.has(field)) return pending.get(field);
   const cards = field === "cards";
-  const key = "manapoint." + field;
   const loading = cards ? "manapoint.loading" : "manapoint.historyLoading";
   setShared(loading, true);
   const request = load(field).then(({ source, items }) => {
-    setShared(key, items);
-    setShared(cards ? "manapoint.updatedAt" : "manapoint.historyUpdatedAt", Date.now());
-    if (cards) setShared("manapoint.source", source);
+    if (cards) {
+      setShared("manapoint.cards", items);
+      setShared("manapoint.updatedAt", Date.now());
+      setShared("manapoint.source", source);
+    } else {
+      history = items;
+    }
     return items;
-  }).catch(() => shared(key) ?? []).finally(() => {
+  }).catch(() => cards ? shared("manapoint.cards") ?? [] : history).finally(() => {
     pending.delete(field);
     setShared(loading, false);
   });
@@ -37,6 +43,11 @@ function refresh(field) {
   return request;
 }
 
+export const usageHistory = () => history;
+// Drops the copy that v0.4.22 and earlier left in shared state.
+export function dropSharedHistory() {
+  if (shared("manapoint.history") != null) setShared("manapoint.history", null);
+}
 export const fetchCards = () => refresh("cards");
 export const fetchUsageHistory = () => refresh("history");
 export const saveEnabledProviders = (ids) => setShared("manapoint.enabledProviders", ids);

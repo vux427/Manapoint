@@ -1,14 +1,14 @@
-// Manapoint Embedded Workspace Status Bar Mod for Herdr Desktop
+// Manapoint quota bar for Herdr Desktop. Herdr shows the machine, branch and
+// agent counts elsewhere, so this row carries quotas only.
 
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
-import { spaces, agents, theme, run, window, keys, checking, shared, openOverlay } from "herdr";
-import { fetchCards } from "./data.js";
+import { h_flex } from "gpui-base";
+import { theme, checking, shared, openOverlay } from "herdr";
+import { dropSharedHistory, fetchCards } from "./data.js";
 import {
   percentText,
   statusColor,
   statusBg,
-  label,
   shortLabel,
   resetsInText,
   providerShortName,
@@ -23,6 +23,7 @@ import {
 export default class ManapointStatus extends View {
   init(_props, cx) {
     if (checking()) return;
+    dropSharedHistory();
     // Initial fetch on mod load
     cx.spawn(async () => {
       await fetchCards();
@@ -32,22 +33,6 @@ export default class ManapointStatus extends View {
     cx.timer.every(180_000, () => {
       fetchCards();
     });
-  }
-
-  // Same keybinding hint detection as Herdr's workspace-status
-  hint(t) {
-    const mac = window()?.platform === "macos";
-    const mod = {
-      cmd: mac ? "⌘" : "Ctrl+",
-      ctrl: mac ? "⌃" : "Ctrl+",
-      shift: mac ? "⇧" : "Shift+",
-      alt: mac ? "⌥" : "Alt+",
-      option: mac ? "⌥" : "Alt+",
-    };
-    const b = keys().find((k) => k.section === "global" && k.action === "app.palette");
-    const parts = b && b.keys.endsWith("--") ? [...b.keys.slice(0, -2).split("-"), "-"] : b?.keys.split("-");
-    const key = parts && parts.map((p) => mod[p.toLowerCase()] ?? p.toUpperCase()).join("");
-    return key ? `${key}  commands` : "commands";
   }
 
   openPopup() {
@@ -60,25 +45,14 @@ export default class ManapointStatus extends View {
     });
   }
 
-  render(cx) {
+  render() {
     const t = theme();
-    const space = spaces().find((s) => s.active);
-    const list = agents();
-    const needs = list.filter((a) => a.status === "blocked").length;
-
     const cards = shared("manapoint.cards") ?? [];
     const loading = Boolean(shared("manapoint.loading"));
     const enabledRaw = shared("manapoint.enabledProviders");
     const visibleCards = Array.isArray(enabledRaw)
       ? cards.filter((c) => enabledRaw.includes(c.id))
       : cards;
-
-    const labelItem = (icon, text) =>
-      h_flex()
-        .gap(6)
-        .items_center()
-        .child(svg(`mods/workspace-chrome/${icon}.svg`).size(13))
-        .child(text);
 
     // Calculate worst usage across visible cards
     let overallWorst = -1;
@@ -96,26 +70,8 @@ export default class ManapointStatus extends View {
       .gap(12)
       .items_center()
       .bg(t.chrome)
-      .border_t(1)
-      .border_color(t.border)
       .text_size(11.8)
       .text_color(t.muted)
-      // Space / Host info
-      .child(labelItem(space?.machine ? "server" : "monitor", space?.machine ?? "This computer"))
-      .when(Boolean(space?.branch), (el) => el.child(labelItem("branch", space.branch)))
-      // Agents info
-      .child(
-        h_flex()
-          .gap(6)
-          .items_center()
-          .child(div().size(6).rounded(3).bg(t.dim))
-          .child(`${list.length} agents`)
-          .when(needs > 0, (el) =>
-            el.child(div().text_color(t.blocked).child(`· ${needs} needs you`))
-          )
-      )
-      // Divider
-      .child(div().h(12).w(1).bg(t.border))
       // Manapoint AI Quota Indicators
       .child(
         h_flex()
@@ -221,16 +177,6 @@ export default class ManapointStatus extends View {
             fetchCards();
           })
           .child(div().font_semibold().text_size(12).child(loading ? "⠋" : "↻"))
-      )
-      // Palette shortcut hint
-      .child(
-        div()
-          .id("palette")
-          .text_color(t.dim)
-          .cursor_pointer()
-          .hover((s) => s.text_color(t.foreground))
-          .on_click(() => run("app.palette"))
-          .child(this.hint(t))
       );
   }
 }

@@ -77,6 +77,40 @@ it("accepts empty Herdr feeds and display preferences without invoking the globa
   assert.ok(!JSON.stringify([...state]).includes("private"));
 });
 
+it("keeps usage history out of Herdr shared state and drops the old copy", async (t) => {
+  const history = [{ timestamp: clock, cards }];
+  const state = new Map([["manapoint.history", history]]);
+  globalThis.modHost = {
+    appHome: () => "X:/isolated", shared: (key) => state.get(key),
+    setShared: (key, value) => state.set(key, value), exec: async () => ({ code: 1 }),
+    fetch: async () => ({ ok: true, json: async () => ({ history }) }),
+  };
+  t.after(() => { delete globalThis.modHost; });
+  const source = read("../../herdr-mod/shared/data.js")
+    .replace(/import (\{.*\}) from "herdr";/, "const $1 = globalThis.modHost;")
+    .replace("await fetch(", "await globalThis.modHost.fetch(");
+  const mod = await import("data:text/javascript," + encodeURIComponent(source + "\n// history"));
+  mod.dropSharedHistory();
+  await mod.fetchUsageHistory();
+  assert.deepEqual(mod.usageHistory(), history);
+  assert.equal(state.get("manapoint.history"), null);
+  globalThis.modHost.fetch = async () => ({ ok: false });
+  assert.deepEqual(await mod.fetchUsageHistory(), history);
+});
+
+it("builds the Herdr layout from the shipped 0.1.19+ blocks", () => {
+  const layout = JSON.parse(read("../../herdr-mod/layouts/manapoint.json"));
+  const flat = [];
+  (function walk(node) { flat.push(node); node.children?.forEach(walk); })(layout);
+  const ids = flat.map((node) => node.id);
+  assert.equal(new Set(ids).size, ids.length);
+  const mods = new Set(flat.flatMap((node) => [node.content?.mod, node.content?.pane?.header?.content?.mod]).filter(Boolean));
+  assert.deepEqual([...mods].sort(), ["changes", "files", "manapoint-status", "sheet-pane", "sheet-side", "sheet-tabs"]);
+  // The sidebar mods and the option patches address nodes by id.
+  const patched = Object.values(layout.options).flatMap((o) => Object.values(o.set ?? {}).flatMap(Object.keys));
+  for (const id of ["sidebar", "sheet-left-margin", ...patched]) assert.ok(ids.includes(id), id);
+});
+
 it("renders widget quota pools without account labels and honors Muse switches", () => {
   const target = {};
   const host = { document: { getElementById: () => target }, show_muse_code_rolling: false };

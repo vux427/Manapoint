@@ -3,7 +3,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, props, closeOverlay, checking, shared } from "herdr";
-import { fetchCards, fetchUsageHistory, saveEnabledProviders } from "./data.js";
+import { fetchUsageHistory, saveEnabledProviders, usageHistory } from "./data.js";
 import {
   percentText,
   remainingText,
@@ -209,7 +209,7 @@ export default class ManapointPopup extends View {
   }
 
   renderHistory(t, cx) {
-    const rawEntries = shared("manapoint.history") ?? [];
+    const rawEntries = usageHistory();
     const loading = Boolean(shared("manapoint.historyLoading"));
     const rows = historyRows(rawEntries, this.historyProvider, this.historyDays);
 
@@ -220,6 +220,7 @@ export default class ManapointPopup extends View {
 
     return v_flex()
       .flex_1()
+      .min_h(0)
       .gap(8)
       // Top filter toolbar
       .child(
@@ -238,6 +239,7 @@ export default class ManapointPopup extends View {
               .overflow_x_scrollbar()
               .child(
                 div()
+                  .id("history-provider-all")
                   .cursor_pointer()
                   .px(6)
                   .py(2)
@@ -259,6 +261,7 @@ export default class ManapointPopup extends View {
                 ALL_PROVIDERS.map((p) => {
                   const active = this.historyProvider === p.id;
                   return h_flex()
+                    .id(`history-provider-${p.id}`)
                     .gap(4)
                     .items_center()
                     .cursor_pointer()
@@ -279,7 +282,7 @@ export default class ManapointPopup extends View {
                       svg(p.icon)
                         .size(11)
                         .flex_none()
-                        .text_color(p.bg)
+                        .text_color(p.color)
                     )
                     .child(div().child(p.name));
                 })
@@ -298,6 +301,7 @@ export default class ManapointPopup extends View {
                   .child(div().text_color(t.muted).child("時間："))
                   .child(
                     div()
+                      .id("history-days-1")
                       .cursor_pointer()
                       .px(5)
                       .py(1.5)
@@ -313,6 +317,7 @@ export default class ManapointPopup extends View {
                   )
                   .child(
                     div()
+                      .id("history-days-3")
                       .cursor_pointer()
                       .px(5)
                       .py(1.5)
@@ -328,6 +333,7 @@ export default class ManapointPopup extends View {
                   )
                   .child(
                     div()
+                      .id("history-days-7")
                       .cursor_pointer()
                       .px(5)
                       .py(1.5)
@@ -344,6 +350,7 @@ export default class ManapointPopup extends View {
               )
               .child(
                 h_flex()
+                  .id("history-refresh")
                   .gap(4)
                   .items_center()
                   .cursor_pointer()
@@ -384,6 +391,7 @@ export default class ManapointPopup extends View {
       .child(
         v_flex()
           .flex_1()
+          .min_h(0)
           .gap(4)
           .overflow_y_scrollbar()
           .when(rows.length === 0, (el) =>
@@ -514,6 +522,7 @@ export default class ManapointPopup extends View {
             .text_size(11)
             .child(
               div()
+                .id("history-prev")
                 .cursor_pointer()
                 .px(8)
                 .py(2)
@@ -538,6 +547,7 @@ export default class ManapointPopup extends View {
             )
             .child(
               div()
+                .id("history-next")
                 .cursor_pointer()
                 .px(8)
                 .py(2)
@@ -562,6 +572,7 @@ export default class ManapointPopup extends View {
   renderSettings(t, enabledList, cx) {
     return v_flex()
       .flex_1()
+      .min_h(0)
       .gap(8)
       .overflow_y_scrollbar()
       .child(
@@ -636,6 +647,7 @@ export default class ManapointPopup extends View {
 
     return v_flex()
       .flex_1()
+      .min_h(0)
       .gap(8)
       .overflow_y_scrollbar()
       .when(visibleCards.length === 0, (el) =>

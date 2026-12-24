@@ -41,8 +41,10 @@ pwsh -File scripts/release.ps1
 powershell -ExecutionPolicy Bypass -File .\herdr-mod\install.ps1
 ```
 
-腳本會自動將模組與佈局安裝至 `~/.config/herdr-app/`，並自動切換 Herdr 視窗至 `manapoint` 佈局。
+需要 Herdr Desktop 0.1.19 以上版本。腳本會自動將模組與佈局安裝至 `~/.config/herdr-app/`，並自動切換 Herdr 視窗至 `manapoint` 佈局。
 
-### 快捷鍵切換佈局
+### 切換佈局
+
+用量列屬於 `manapoint` 佈局，切回 Herdr 預設佈局時不會顯示。
 
 隨時可以在 Herdr 視窗按 `Ctrl+Shift+L` 在各佈局間輪替，或按 `Ctrl+Shift+P` 輸入 `layout.switch` 選擇 `manapoint`。

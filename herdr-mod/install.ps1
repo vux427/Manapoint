@@ -68,6 +68,12 @@ try {
   }
 
   $destMods = Join-Path $HerdrHome 'mods'
+  # The layout is built from the sheet mods that Herdr has shipped since 0.1.19.
+  # Herdr writes installed.json on its first start, so a fresh home passes.
+  if ((Test-Path -LiteralPath (Join-Path $HerdrHome 'installed.json')) -and
+      !(Test-Path -LiteralPath (Join-Path $destMods 'sheet-side/main.js'))) {
+    throw 'Manapoint needs Herdr Desktop 0.1.19 or later. Update Herdr and run this again.'
+  }
   $destLayouts = Join-Path $HerdrHome 'layouts'
   New-Item -ItemType Directory -Force -Path $destMods, $destLayouts | Out-Null
   foreach ($mod in 'manapoint-status', 'manapoint-popup') {
@@ -88,13 +94,18 @@ try {
 $herdrApp = Get-Command herdr-app -ErrorAction SilentlyContinue
 if ($null -ne $herdrApp) {
   Write-Host "==> Verifying Herdr mods" -ForegroundColor Cyan
+  # herdr-app is a GUI-subsystem program. PowerShell waits for it and sets
+  # LASTEXITCODE only when its output is piped.
   foreach ($mod in 'manapoint-status', 'manapoint-popup') {
-    & herdr-app check (Join-Path $destMods $mod)
+    & herdr-app check (Join-Path $destMods $mod) | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Herdr check failed for $mod" }
   }
 
   Write-Host "==> Switching Herdr layout to manapoint" -ForegroundColor Green
-  & herdr-app do layout.switch --name manapoint
+  & herdr-app do layout.switch --name manapoint | Out-Host
+  if ($LASTEXITCODE -ne 0) {
+    Write-Warning 'Could not switch the layout. Open Herdr and pick Manapoint in Settings > Look.'
+  }
 } else {
   Write-Host "Done: launch Herdr and switch to the manapoint layout." -ForegroundColor Green
 }
