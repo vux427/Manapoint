@@ -1,5 +1,14 @@
 {
   "place": "none",
   "title": "Manapoint Details",
+  "palette": [
+    {
+      "title": "Manapoint AI 用量",
+      "command": "mod.open",
+      "args": { "name": "manapoint-popup" },
+      "group": "Manapoint",
+      "words": "quota usage claude codex"
+    }
+  ],
   "overlay": { "kind": "popup", "width": 480, "height": 580 }
 }

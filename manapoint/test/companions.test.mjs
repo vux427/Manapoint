@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 import { runInNewContext } from "node:vm";
 import { buildHerdr } from "../../scripts/build-herdr.mjs";
+import { syncLayouts, withQuotaBar } from "../../herdr-mod/shared/layouts.js";
 import { all, descriptor } from "../src/providers/registry.js";
 import { payload } from "../src/lib/local_api.js";
 import { materializeFixture } from "../src/lib/fixture.js";
@@ -37,6 +38,11 @@ it("stages self-contained Herdr catalogs with each mod's own assets", async (t) 
       assert.ok(kinds.length && new Set(kinds).size === kinds.length);
       assert.equal(format.providerIcon(id), "mods/" + mod + "/icons/" + provider.herdr.icon + ".svg");
       assert.ok(existsSync(join(temp, format.providerIcon(id))));
+    }
+    for (const theme of [{ surface: "#c0c0c0", foreground: "#000000" }, { surface: "#17191c" }]) {
+      const dark = theme.surface === "#17191c";
+      assert.equal(format.statusColor(0, theme) === "#34d399", dark);
+      assert.equal(format.providerBrandColor("grok", theme) === "#E2E8F0", dark);
     }
     const rows = format.historyRows([{ timestamp: clock, cards }], "", 7, clock);
     const argon = rows.find((row) => row.window?.quotaGroup === "Argon");
@@ -109,6 +115,47 @@ it("builds the Herdr layout from the shipped 0.1.19+ blocks", () => {
   // The sidebar mods and the option patches address nodes by id.
   const patched = Object.values(layout.options).flatMap((o) => Object.values(o.set ?? {}).flatMap(Object.keys));
   for (const id of ["sidebar", "sheet-left-margin", ...patched]) assert.ok(ids.includes(id), id);
+});
+
+it("adds the quota bar to any Herdr layout shape", () => {
+  const pane = { id: "main", type: "block", content: { tab: "active" } };
+  const ids = (layout) => layout.children.map((node) => node.id);
+  const column = withQuotaBar({ id: "root", type: "column", gap: 8, children: [pane] }, "terminals");
+  assert.deepEqual(ids(column), ["main", "manapoint-quota"]);
+  assert.equal(column.title, "Manapoint · terminals");
+  const taskbar = { id: "taskbar", type: "block", size: { px: 40 }, content: { mod: "win98" } };
+  assert.deepEqual(ids(withQuotaBar({ id: "root", type: "column", children: [pane, taskbar] }, "win98")),
+    ["main", "manapoint-quota", "taskbar"]);
+  const base = { id: "root", type: "row", theme: "graphite", gap: 4, title: "Mine", children: [pane, taskbar] };
+  const row = withQuotaBar(base, "mine");
+  assert.deepEqual(ids(row), ["manapoint-body", "manapoint-quota"]);
+  assert.equal(row.theme, "graphite");
+  assert.equal(row.gap, undefined);
+  assert.deepEqual([row.children[0].type, row.children[0].gap, ids(row.children[0])], ["row", 4, ["main", "taskbar"]]);
+  assert.deepEqual(ids(base), ["main", "taskbar"]);
+  assert.equal(withQuotaBar(row, "again"), null);
+});
+
+it("regenerates layouts only when their base changes and skips broken ones", async (t) => {
+  t.mock.method(console, "log", () => {});
+  const pane = { id: "main", type: "block", content: { tab: "active" } };
+  const files = new Map([
+    ["L/main.json", JSON.stringify({ id: "root", type: "column", children: [pane] })],
+    ["L/broken.json", "{"],
+    ["L/mine.json", JSON.stringify({ id: "root", type: "row", children: [pane] })],
+  ]);
+  const host = {
+    dir: "L", names: ["main", "broken", "mine", "manapoint", "manapoint-mine"],
+    read: async (path) => files.get(path) ?? null,
+    write: async (path, text, expected) => {
+      assert.equal(files.get(path) ?? null, expected);
+      files.set(path, text);
+    },
+  };
+  assert.deepEqual(await syncLayouts(host), ["manapoint", "manapoint-mine"]);
+  assert.deepEqual(await syncLayouts(host), []);
+  files.set("L/mine.json", JSON.stringify({ id: "root", type: "column", children: [pane] }));
+  assert.deepEqual(await syncLayouts(host), ["manapoint-mine"]);
 });
 
 it("renders widget quota pools without account labels and honors Muse switches", () => {

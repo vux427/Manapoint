@@ -3,7 +3,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, props, closeOverlay, checking, shared } from "herdr";
-import { fetchUsageHistory, saveEnabledProviders, usageHistory } from "./data.js";
+import { fetchCards, fetchUsageHistory, saveEnabledProviders, usageHistory } from "./data.js";
 import {
   percentText,
   remainingText,
@@ -29,6 +29,9 @@ export default class ManapointPopup extends View {
     this.historyPage = 0;
 
     if (checking()) return;
+    // The palette can open this in a layout without the quota bar, where nothing
+    // else keeps the cards fresh.
+    if (Date.now() - (shared("manapoint.updatedAt") ?? 0) > 180_000) fetchCards();
     // Load usage history asynchronously on init
     cx.spawn(async () => {
       await fetchUsageHistory();
@@ -86,7 +89,7 @@ export default class ManapointPopup extends View {
                 div()
                   .size(10)
                   .rounded(5)
-                  .bg(loading ? t.working : "#34d399")
+                  .bg(loading ? t.working : statusColor(0, t))
               )
               .child(
                 div()
@@ -282,7 +285,7 @@ export default class ManapointPopup extends View {
                       svg(p.icon)
                         .size(11)
                         .flex_none()
-                        .text_color(p.color)
+                        .text_color(providerBrandColor(p.id, t))
                     )
                     .child(div().child(p.name));
                 })
@@ -633,7 +636,7 @@ export default class ManapointPopup extends View {
                 .rounded(4)
                 .text_size(11)
                 .bg(isEnabled ? "#34d39922" : t.raised)
-                .text_color(isEnabled ? "#34d399" : t.dim)
+                .text_color(isEnabled ? statusColor(0, t) : t.dim)
                 .border(1)
                 .border_color(isEnabled ? "#34d39966" : t.border)
                 .child(isEnabled ? "✓ 顯示" : "隱藏")

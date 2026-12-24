@@ -1,10 +1,5 @@
 {
   "id": "root",
-  "title": "Manapoint",
-  "cloned_from": {
-    "name": "main",
-    "version": "0.1.21"
-  },
   "type": "row",
   "options": {
     "pane_gaps": {
@@ -208,6 +203,7 @@
       ]
     }
   },
+  "preview": "mods/sheet-tabs/preview.svg",
   "titlebar": "none",
   "traffic_lights": [
     12,
@@ -432,16 +428,19 @@
           ]
         },
         {
-          "id": "status",
+          "id": "manapoint-quota",
           "type": "block",
           "size": {
             "px": 30
           },
+          "min": 30,
+          "max": 30,
           "content": {
             "mod": "manapoint-status"
           }
         }
       ]
     }
-  ]
+  ],
+  "title": "Manapoint"
 }

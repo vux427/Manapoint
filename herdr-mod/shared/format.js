@@ -11,11 +11,21 @@ export function percentText(percent) {
   return `${Math.round(percent)}%`;
 }
 
+// Themes may be light (Paper, Herdr 98). Colors are #rrggbb or #rrggbbaa.
+function luminance(color) {
+  const hex = /^#([0-9a-f]{6})/i.exec(color ?? "")?.[1];
+  if (!hex) return 0;
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+const isLight = (theme) => luminance(theme?.surface) > 0.5;
+
 export function statusColor(percent, theme) {
   if (percent === null || percent === undefined || isNaN(percent)) return theme?.muted ?? "#94a3b8";
-  if (percent >= CRITICAL_AT) return "#f87171"; // critical red
-  if (percent >= WARNING_AT) return "#fbbf24";  // warning yellow
-  return "#34d399";                             // healthy green
+  const light = isLight(theme);
+  if (percent >= CRITICAL_AT) return light ? "#b91c1c" : "#f87171"; // critical red
+  if (percent >= WARNING_AT) return light ? "#854d0e" : "#fbbf24";  // warning yellow
+  return light ? "#065f46" : "#34d399";                             // healthy green
 }
 
 export function statusBg(percent, theme) {
@@ -58,7 +68,10 @@ export function resetsInText(resetsAt, now = new Date()) {
 const provider = (id) => ALL_PROVIDERS.find((p) => p.id === id);
 export const providerShortName = (id, fullName) => provider(id)?.short ?? (fullName || id);
 export const providerIcon = (id) => provider(id)?.icon ?? null;
-export const providerBrandColor = (id) => provider(id)?.color ?? "#94A3B8";
+export function providerBrandColor(id, theme) {
+  const color = provider(id)?.color ?? "#94A3B8";
+  return isLight(theme) && luminance(color) > 0.75 ? theme.foreground : color;
+}
 export const windowTag = (w) => [w.account, w.quotaGroup].filter(Boolean).map((v) => "[" + v + "] ").join("");
 
 export function cardWorstPercent(card) {

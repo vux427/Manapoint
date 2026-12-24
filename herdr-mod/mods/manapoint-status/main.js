@@ -3,8 +3,9 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { theme, checking, shared, openOverlay } from "herdr";
+import { appHome, checking, layouts, openOverlay, readTextFile, shared, theme, writeTextFile } from "herdr";
 import { dropSharedHistory, fetchCards } from "./data.js";
+import { syncLayouts } from "./layouts.js";
 import {
   percentText,
   statusColor,
@@ -16,14 +17,20 @@ import {
   providerIcon,
   providerBrandColor,
   cardWorstPercent,
-  WARNING_AT,
-  CRITICAL_AT,
 } from "./format.js";
 
 export default class ManapointStatus extends View {
   init(_props, cx) {
     if (checking()) return;
     dropSharedHistory();
+    cx.spawn(async () => {
+      await syncLayouts({
+        dir: appHome().replace(/\\/g, "/") + "/layouts",
+        names: layouts(),
+        read: (path) => readTextFile(path),
+        write: writeTextFile,
+      });
+    });
     // Initial fetch on mod load
     cx.spawn(async () => {
       await fetchCards();
@@ -60,8 +67,7 @@ export default class ManapointStatus extends View {
       const w = cardWorstPercent(c);
       if (w !== null && w > overallWorst) overallWorst = w;
     }
-    const overallDotColor =
-      overallWorst >= CRITICAL_AT ? "#f87171" : overallWorst >= WARNING_AT ? "#fbbf24" : "#34d399";
+    const overallDotColor = statusColor(Math.max(0, overallWorst), t);
 
     return h_flex()
       .id("manapoint-status-bar")
@@ -117,7 +123,7 @@ export default class ManapointStatus extends View {
               const tooltipText = `${c.name}:\n${details || (c.error ? "錯誤: " + c.error : "尚無用量資料")}`;
 
               const iconPath = providerIcon(c.id);
-              const brandColor = providerBrandColor(c.id);
+              const brandColor = providerBrandColor(c.id, t);
 
               return h_flex()
                 .id(`quota-pill-${c.id}`)

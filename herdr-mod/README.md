@@ -43,8 +43,18 @@ powershell -ExecutionPolicy Bypass -File .\herdr-mod\install.ps1
 
 需要 Herdr Desktop 0.1.19 以上版本。腳本會自動將模組與佈局安裝至 `~/.config/herdr-app/`，並自動切換 Herdr 視窗至 `manapoint` 佈局。
 
-### 切換佈局
+### 支援所有佈局
 
-用量列屬於 `manapoint` 佈局，切回 Herdr 預設佈局時不會顯示。
+Herdr 每次啟動都會還原內建佈局，所以用量列放在自動產生的複本裡：
 
-隨時可以在 Herdr 視窗按 `Ctrl+Shift+L` 在各佈局間輪替，或按 `Ctrl+Shift+P` 輸入 `layout.switch` 選擇 `manapoint`。
+| Herdr 佈局 | 含用量列的版本 |
+|---|---|
+| `main`（預設） | `manapoint` |
+| `terminals` | `manapoint-terminals` |
+| `win98` | `manapoint-win98` |
+| 自訂的 `<name>` | `manapoint-<name>` |
+
+- 在 Settings › Look 選擇，或按 `Ctrl+Shift+L` 輪替。安裝程式會切到你目前佈局的對應版本。
+- 用量列每次載入都會依原佈局重新產生複本，Herdr 更新或你修改自訂佈局後會自動跟上。直接修改 `manapoint*` 複本會被覆寫，請改原佈局，或用 Duplicate layout 另存。
+- `keys.json` 的 `layout:<name>` 快捷鍵只對該名稱有效，需要時請為複本另加一段。
+- 在任何佈局都能按 `Ctrl+Shift+P` 搜尋「Manapoint AI 用量」開啟面板。

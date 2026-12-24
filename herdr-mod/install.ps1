@@ -101,9 +101,24 @@ if ($null -ne $herdrApp) {
     if ($LASTEXITCODE -ne 0) { throw "Herdr check failed for $mod" }
   }
 
+  # Without an open window there is no status, and the switch below reports it.
+  $shown = $null
+  try { $shown = ((& herdr-app status 2>$null | Out-String) | ConvertFrom-Json).layout } catch { }
+
   Write-Host "==> Switching Herdr layout to manapoint" -ForegroundColor Green
   & herdr-app do layout.switch --name manapoint | Out-Host
-  if ($LASTEXITCODE -ne 0) {
+  if ($LASTEXITCODE -eq 0) {
+    # The quota bar now writes a copy of every other layout. Return to the one
+    # that was shown, with the bar.
+    if ($shown -and $shown -ne 'main' -and $shown -notlike 'manapoint*') { $shown = "manapoint-$shown" }
+    if ($shown -like 'manapoint-*') {
+      $copy = Join-Path $destLayouts "$shown.json"
+      for ($i = 0; $i -lt 20 -and !(Test-Path -LiteralPath $copy); $i++) { Start-Sleep -Milliseconds 500 }
+      # A layout that already holds the bar has no copy.
+      if (!(Test-Path -LiteralPath $copy)) { $shown = $shown -replace '^manapoint-', '' }
+      & herdr-app do layout.switch --name $shown | Out-Host
+    }
+  } else {
     Write-Warning 'Could not switch the layout. Open Herdr and pick Manapoint in Settings > Look.'
   }
 } else {
