@@ -82,10 +82,19 @@ function summary(account) {
   return inflight.get(key);
 }
 
-const post = ({ host, agent }, token) =>
+export const summaryHeaders = (agent, token, authMethod) => ({
+  Authorization: `Bearer ${token}`,
+  "User-Agent": agent,
+  accept: "application/json",
+  // Unified logins need the explicit consumer track or retrieveUserQuotaSummary
+  // falls back to an unwindowed per-model "All Models" list.
+  ...(authMethod === "consumer" ? { "X-Aicode-Account-Track": "consumer" } : {}),
+});
+
+const post = ({ host, agent }, token, authMethod) =>
   requestAntigravity(host + SUMMARY_PATH, {
     method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "User-Agent": agent, accept: "application/json" },
+    headers: summaryHeaders(agent, token, authMethod),
     json: {},
   });
 
@@ -98,7 +107,7 @@ async function fetchSummary(account) {
 
   for (const attempt of ATTEMPTS) {
     try {
-      let res = await post(attempt, token);
+      let res = await post(attempt, token, account.authMethod);
       if ((res.status === 401 || res.status === 403) && !refreshed) {
         // Lapsed since the proactive check, or `agy` signed in again: renew once.
         refreshed = true;
@@ -109,7 +118,7 @@ async function fetchSummary(account) {
           last = err;
           break; // Don't keep making quota requests with a rejected token.
         }
-        res = await post(attempt, token);
+        res = await post(attempt, token, account.authMethod);
       }
       if (res.status === 429) {
         last = statusError(429);
@@ -140,7 +149,7 @@ async function fetchSummary(account) {
         // Keep it, but let the next attempt try for a complete answer before settling.
         // A pool that errors is a shape change the next attempt will not cure.
         if (readings.every((reading) => reading.windows?.length || reading.error)) {
-          const body = await graftArgon(res.text, attempt, token);
+          const body = await graftArgon(res.text, attempt, token, account.authMethod);
           cached.set(account.refresh, { at: Date.now(), body });
           return body;
         }
@@ -165,10 +174,10 @@ async function fetchSummary(account) {
 
 /** The base reading plus Argon from the `daily-` host. Argon is an extra: when that
  * request fails the card keeps what it has rather than going red. */
-async function graftArgon(baseText, usedAttempt, token) {
+async function graftArgon(baseText, usedAttempt, token, authMethod) {
   if (usedAttempt === ARGON_ATTEMPT || hasArgon(baseText)) return baseText;
   try {
-    const res = await post(ARGON_ATTEMPT, token);
+    const res = await post(ARGON_ATTEMPT, token, authMethod);
     if (res.status >= 200 && res.status < 300) return withArgon(baseText, res.text);
   } catch (err) {
     if (err.kind === "NotReady") throw err;

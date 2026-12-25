@@ -9,6 +9,7 @@ import { readText, exists } from "./src/lib/io.js";
 import * as opencodeDb from "./src/lib/opencode_db.js";
 import { claudeCredentials, codexAuth, cursorAuthPaths, cursorStateDb, museAuth, opencodeAuth } from "./src/lib/paths.js";
 import { readGeneric } from "./src/lib/keyring.js";
+import { KEYRING_TARGETS } from "./src/providers/antigravity_token.js";
 import * as registry from "./src/providers/registry.js";
 
 async function inspect(path) {
@@ -25,7 +26,11 @@ const files = {
   opencodeDb: await exists(opencodeDb.dbPath()),
 };
 try {
-  const blob = await readGeneric("gemini:antigravity");
+  let blob = null;
+  for (const target of KEYRING_TARGETS) {
+    blob = await readGeneric(target);
+    if (blob) break;
+  }
   files.antigravity = blob ? fileSummary(new TextDecoder().decode(blob)) : "missing";
 } catch {
   files.antigravity = "unavailable";

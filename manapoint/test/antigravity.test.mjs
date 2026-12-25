@@ -3,7 +3,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { setSpawner } from "../src/lib/io.js";
-import { collect, parse, POOLS, withArgon } from "../src/providers/antigravity.js";
+import { collect, parse, POOLS, summaryHeaders, withArgon } from "../src/providers/antigravity.js";
 
 const at = Date.UTC(2026, 9, 15);
 const summary = () => ({ groups: [
@@ -316,5 +316,14 @@ describe("Antigravity host fallback and shared cache", () => {
       await assert.rejects(collect(POOLS.thirdParty), /remainingFraction/);
       assert.equal(calls.length, 1);
     });
+  });
+
+  it("sends X-Aicode-Account-Track only for consumer authMethod", () => {
+    const consumer = summaryHeaders("antigravity/cli/1.5.20 windows/amd64", "tok", "consumer");
+    assert.equal(consumer["X-Aicode-Account-Track"], "consumer");
+    const omitted = summaryHeaders("antigravity/cli/1.5.20 windows/amd64", "tok", undefined);
+    assert.equal("X-Aicode-Account-Track" in omitted, false);
+    const other = summaryHeaders("antigravity/cli/1.5.20 windows/amd64", "tok", "workspace");
+    assert.equal("X-Aicode-Account-Track" in other, false);
   });
 });

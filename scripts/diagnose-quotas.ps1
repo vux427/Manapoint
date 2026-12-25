@@ -80,16 +80,21 @@ public static class ManapointQuotaCredential {
     private static extern bool Read(string target, uint type, uint flags, out IntPtr credential);
     [DllImport("advapi32.dll")] private static extern void CredFree(IntPtr credential);
     public static string Load() {
-        IntPtr credential;
-        if (!Read("gemini:antigravity", 1, 0, out credential)) return null;
-        try {
-            int size = Marshal.ReadInt32(credential, 32);
-            IntPtr pointer = Marshal.ReadIntPtr(credential, 40);
-            byte[] bytes = new byte[size];
-            Marshal.Copy(pointer, bytes, 0, size);
-            try { return Encoding.UTF8.GetString(bytes); }
-            finally { Array.Clear(bytes, 0, bytes.Length); }
-        } finally { CredFree(credential); }
+        foreach (string target in new[] { "gemini:antigravity-unified", "gemini:antigravity" }) {
+            IntPtr credential;
+            if (!Read(target, 1, 0, out credential)) continue;
+            try {
+                int size = Marshal.ReadInt32(credential, 32);
+                if (size <= 0) continue;
+                IntPtr pointer = Marshal.ReadIntPtr(credential, 40);
+                if (pointer == IntPtr.Zero) continue;
+                byte[] bytes = new byte[size];
+                Marshal.Copy(pointer, bytes, 0, size);
+                try { return Encoding.UTF8.GetString(bytes); }
+                finally { Array.Clear(bytes, 0, bytes.Length); }
+            } finally { CredFree(credential); }
+        }
+        return null;
     }
 }
 '@
@@ -98,6 +103,9 @@ public static class ManapointQuotaCredential {
         if (-not $entryText) { throw 'login-not-found' }
         $entry = $entryText.TrimStart([char]0xFEFF) | ConvertFrom-Json
         $entryText = $null
+        $extraHeaders = if ($entry.auth_method -is [string] -and $entry.auth_method.Trim().ToLowerInvariant() -eq 'consumer') {
+            @{ 'X-Aicode-Account-Track' = 'consumer' }
+        } else { @{} }
         if ($null -ne $entry.token) { $entry = $entry.token }
         $token = $entry.access_token
         $expired = $true
@@ -126,7 +134,7 @@ public static class ManapointQuotaCredential {
         $plain = 'https://cloudcode-pa.googleapis.com'
         $results = @()
         foreach ($attempt in @(@{ host=$daily; client=$cli }, @{ host=$daily; client=$hub }, @{ host=$plain; client=$cli })) {
-            $result = Invoke-QuotaPost ($attempt.host + '/v1internal:retrieveUserQuotaSummary') $token $attempt.client @{}
+            $result = Invoke-QuotaPost ($attempt.host + '/v1internal:retrieveUserQuotaSummary') $token $attempt.client @{} $extraHeaders
             $safe = Get-SafeQuotaSummary $result
             $safe.host = $attempt.host
             $safe.client = $attempt.client

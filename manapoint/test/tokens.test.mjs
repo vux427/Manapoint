@@ -175,4 +175,68 @@ describe("Antigravity token", () => {
     assert.equal(ag.parseRefresh(`{"access_token":"fresh"}`, "r", now).expiresMs, now + 3_600_000);
     assert.throws(() => ag.parseRefresh(`{"expires_in":1800}`, "r", now), (e) => e.keepsLastGood);
   });
+
+  it("parses the unified keyring blob without carrying account email", () => {
+    const unified = `{"token":{"access_token":"ya29.unified","token_type":"Bearer",
+      "refresh_token":"1//unified","expiry":"2026-12-25T17:29:39.9340261+08:00"},
+      "auth_method":"consumer","unified":true,"id_token_email":"user@example.invalid"}`;
+    const e = ag.parseEntry(bytes(unified));
+    assert.equal(e.access, "ya29.unified");
+    assert.equal(e.refresh, "1//unified");
+    assert.equal(e.expiresMs, Date.UTC(2026, 11, 25, 9, 29, 39, 934));
+    assert.equal(e.authMethod, "consumer");
+    assert.equal("id_token_email" in e, false);
+  });
+
+  it("reads the unified keyring target before the legacy one", async () => {
+    const unifiedBlob = bytes(`{"token":{"access_token":"ya29.unified","refresh_token":"1//u"},"unified":true}`);
+    const legacyBlob = bytes(`{"token":{"access_token":"ya29.legacy","refresh_token":"1//l"}}`);
+    const seen = [];
+    const entry = await ag.readEntry(async (target) => {
+      seen.push(target);
+      if (target === ag.UNIFIED_KEYRING_TARGET) return unifiedBlob;
+      if (target === ag.KEYRING_TARGET) return legacyBlob;
+      return null;
+    });
+    assert.deepEqual(seen, [ag.UNIFIED_KEYRING_TARGET]);
+    assert.equal(entry.access, "ya29.unified");
+    assert.equal(entry.refresh, "1//u");
+  });
+
+  it("falls back to the legacy keyring target when unified is absent", async () => {
+    const legacyBlob = bytes(`{"token":{"access_token":"ya29.legacy","refresh_token":"1//l"}}`);
+    const seen = [];
+    const entry = await ag.readEntry(async (target) => {
+      seen.push(target);
+      return target === ag.KEYRING_TARGET ? legacyBlob : null;
+    });
+    assert.deepEqual(seen, [ag.UNIFIED_KEYRING_TARGET, ag.KEYRING_TARGET]);
+    assert.equal(entry.access, "ya29.legacy");
+    assert.equal(entry.refresh, "1//l");
+  });
+
+  it("asks to sign in again when unified exists but is malformed instead of reading legacy", async () => {
+    const legacyBlob = bytes(`{"token":{"access_token":"ya29.legacy","refresh_token":"1//l"}}`);
+    await assert.rejects(
+      ag.readEntry(async (target) => (target === ag.UNIFIED_KEYRING_TARGET ? bytes("not json") : legacyBlob)),
+      (err) => err.kind === "NotReady" && /重新登入/.test(err.message),
+    );
+  });
+
+  it("reports not signed in when neither keyring target exists", async () => {
+    await assert.rejects(
+      ag.readEntry(async () => null),
+      (err) => err.kind === "NotReady" && /尚未登入/.test(err.message),
+    );
+  });
+
+  it("preserves a Credential Manager error when the fallback target is absent", async () => {
+    await assert.rejects(
+      ag.readEntry(async (target) => {
+        if (target === ag.UNIFIED_KEYRING_TARGET) throw new Error("CredReadW failed (5)");
+        return null;
+      }),
+      (err) => err.kind === "NotReady" && /Windows 憑證管理員/.test(err.message),
+    );
+  });
 });

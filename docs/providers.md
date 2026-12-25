@@ -252,8 +252,9 @@ Antigravity CLI 的執行檔是 `agy`。新版相容性依上游解析器與合�
 尚未以使用者帳號的原始回應驗證。
 
 - 憑證：**不是檔案**，是 OS keyring。`agy` 透過 go-keyring 存在 service `gemini`、
-  account `antigravity` 底下；Windows 上就是憑證管理員的一般認證
-  `gemini:antigravity`，blob 是 UTF-8 JSON：
+  account `antigravity-unified`（新版統一登入）或 `antigravity`（舊版）底下；
+  Windows 上對應憑證管理員的一般認證 `gemini:antigravity-unified`（優先）與
+  `gemini:antigravity`，blob 是 UTF-8 JSON（新版另含 `unified`、`id_token_email` 等欄位）：
 
   ```json
   { "token": { "access_token": "ya29…", "token_type": "Bearer",
@@ -272,7 +273,7 @@ Antigravity CLI 的執行檔是 `agy`。新版相容性依上游解析器與合�
   Manapoint 的行程記憶體裡（常駐程式，一次換發夠用很多輪；重啟就再換一次），
   這同時守住下面「不寫出 token」那條。
 - 到期前 5 分鐘主動換發；用量 API 回 401/403 時再換發重試一次。
-- `POST /v1internal:retrieveUserQuotaSummary` 使用 Bearer token 與客戶端 User-Agent。依序嘗試 daily 主機搭配 CLI、daily 搭配 hub、一般主機搭配 CLI。版本與主機以 [ATTEMPTS](../manapoint/src/providers/antigravity.js) 為準。
+- `POST /v1internal:retrieveUserQuotaSummary` 使用 Bearer token 與客戶端 User-Agent；憑證的 `auth_method` 為 `consumer` 時一併帶上 `X-Aicode-Account-Track: consumer`（避免新版統一登入回傳沒有窗口的 `All Models` 清單）。依序嘗試 daily 主機搭配 CLI、daily 搭配 hub、一般主機搭配 CLI。版本與主機以 [ATTEMPTS](../manapoint/src/providers/antigravity.js) 為準。
 - 同帳號兩張卡共用進行中的請求與 30 秒快取。先解析再快取。遇不相容格式或缺少額度池時嘗試下一組，保留可用的部分結果。備援結果缺 Argon 時可再向 daily 搭配 CLI 補讀，失敗仍保留基礎數字。
 - 空白的成功回應與 429 會停止換主機，不因此換發 token。沒有新讀數時保留上次數字。`remainingFraction: 1` 是有效的 0% 已用。
 - Windows 的額度與 OAuth 請求優先使用系統 curl 和 `Accept-Encoding: identity`。詳見[傳輸驗證紀錄](antigravity-transport.md)。

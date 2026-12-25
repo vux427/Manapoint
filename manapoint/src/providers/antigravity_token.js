@@ -1,9 +1,11 @@
 // Reading and refreshing the Antigravity (`agy`) login.
 //
 // Antigravity keeps no credential file: its CLI stores the Google OAuth tokens in the
-// OS keyring through go-keyring, under service `gemini` and account `antigravity`. On
-// Windows that is the generic credential `gemini:antigravity`, whose blob is UTF-8
-// JSON `{"token":{access_token,refresh_token,expiry},"auth_method":"consumer"}`.
+// OS keyring through go-keyring, under service `gemini` and account
+// `antigravity-unified` (current unified auth) or `antigravity` (legacy). On Windows
+// those are the generic credentials `gemini:antigravity-unified` and
+// `gemini:antigravity`, whose blob is UTF-8 JSON
+// `{"token":{access_token,refresh_token,expiry},"auth_method":"consumer",...}`.
 //
 // The refresh is the standard Google installed-app flow with Antigravity's public
 // client id and secret. Installed-app clients cannot keep a secret confidential, which
@@ -35,6 +37,8 @@ export const CLIENT_ID = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.go
 const CLIENT_SECRET_PARTS = ["GOCSPX-", "K58FWR486LdLJ1mLB8sXC4z6qDAf"];
 export const TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const KEYRING_TARGET = "gemini:antigravity";
+export const UNIFIED_KEYRING_TARGET = "gemini:antigravity-unified";
+export const KEYRING_TARGETS = [UNIFIED_KEYRING_TARGET, KEYRING_TARGET];
 
 export const REFRESH_SKEW_MS = 300_000;
 const DEFAULT_EXPIRES_IN_SECONDS = 3600;
@@ -179,17 +183,22 @@ export const refreshForm = (refreshToken) => ({
   grant_type: "refresh_token",
 });
 
-async function readEntry() {
-  let raw;
-  try {
-    raw = await readGeneric(KEYRING_TARGET);
-  } catch {
-    throw notReady("讀不到 Antigravity 的登入狀態（Windows 憑證管理員），請重新開啟 Antigravity");
+export async function readEntry(read = readGeneric) {
+  let storeError = null;
+  for (const target of KEYRING_TARGETS) {
+    let raw;
+    try {
+      raw = await read(target);
+    } catch {
+      storeError ??= notReady("讀不到 Antigravity 的登入狀態（Windows 憑證管理員），請重新開啟 Antigravity");
+      continue;
+    }
+    if (!raw) continue;
+    const entry = parseEntry(raw);
+    if (!entry) throw notReady(SIGN_IN_AGAIN);
+    return entry;
   }
-  if (!raw) throw notReady(NOT_SIGNED_IN);
-  const entry = parseEntry(raw);
-  if (!entry) throw notReady(SIGN_IN_AGAIN);
-  return entry;
+  throw storeError ?? notReady(NOT_SIGNED_IN);
 }
 
 /**
@@ -209,10 +218,13 @@ export function parseEntry(bytes) {
   if (!isObject(token)) return null;
   const access = str(token.access_token)?.trim();
   if (!access) return null;
+  const rawAuthMethod = str(root?.auth_method)?.trim().toLowerCase();
+  const authMethod = rawAuthMethod && /^[a-z0-9_-]+$/.test(rawAuthMethod) ? rawAuthMethod : undefined;
   return {
     access,
     refresh: typeof token.refresh_token === "string" ? token.refresh_token.trim() : "",
     expiresMs: parseDatetime(token.expiry),
+    ...(authMethod ? { authMethod } : {}),
   };
 }
 
