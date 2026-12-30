@@ -263,11 +263,15 @@ Antigravity CLI 的執行檔是 `agy`。新版相容性依上游解析器與合�
   ```
 
 - 換發：`POST https://oauth2.googleapis.com/token`（form：`client_id`／
-  `client_secret`／`refresh_token`／`grant_type=refresh_token`）。client 是
-  Antigravity 的公開 installed-app OAuth client，id 為
-  `1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com`，
-  Google 的流程要求連 secret 一起送——installed-app client 的 secret 本質上無法保密，
-  所以它就夾在 `agy` 執行檔裡，不是使用者的祕密。
+  `client_secret`／`refresh_token`／`grant_type=refresh_token`）。兩組 client 都是
+  Antigravity 夾在 `agy` 執行檔裡的公開 installed-app OAuth client，不是使用者的祕密：
+  新版統一登入（`unified: true`）用
+  `884354919052-36trc1jjb3tguiac32ov6cod268c5blh.apps.googleusercontent.com`，
+  舊版（`gemini:antigravity`、opencode、外掛）用
+  `1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com`。
+  keyring 來源若收到 HTTP 400/401 `unauthorized_client`，會改用另一組公開 client
+  再試一次。Google 的流程要求連 secret 一起送——installed-app client 的 secret
+  本質上無法保密。
 - **換發到的 token 不寫回 keyring。** 那裡是 `agy` 自己的登入狀態，Google 的
   refresh token 又會輪換，寫進去可能把 CLI 踢出它自己的 session。新 token 只留在
   Manapoint 的行程記憶體裡（常駐程式，一次換發夠用很多輪；重啟就再換一次），

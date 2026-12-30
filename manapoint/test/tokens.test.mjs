@@ -162,11 +162,17 @@ describe("Antigravity token", () => {
     assert.equal(ag.needsRefresh(e(null), now), true);
   });
 
-  it("sends the public installed-app client", () => {
-    const f = ag.refreshForm("s");
-    assert.equal(f.client_id, ag.CLIENT_ID);
-    assert.ok(f.client_secret.startsWith("GOCSPX-"));
-    assert.equal(f.grant_type, "refresh_token");
+  it("sends the public installed-app client for legacy and unified logins", () => {
+    const legacy = ag.refreshForm("s");
+    assert.equal(legacy.client_id, ag.CLIENT_ID);
+    assert.ok(legacy.client_secret.startsWith("GOCSPX-"));
+    assert.equal(legacy.grant_type, "refresh_token");
+    const unified = ag.refreshForm("s", ag.UNIFIED_CLIENT);
+    assert.equal(unified.client_id, ag.UNIFIED_CLIENT_ID);
+    assert.notEqual(unified.client_id, legacy.client_id);
+    assert.ok(unified.client_secret.startsWith("GOCSPX-"));
+    assert.notEqual(unified.client_secret, legacy.client_secret);
+    assert.equal(unified.grant_type, "refresh_token");
   });
 
   it("parses a refresh reply, defaulting a missing expiry", () => {
@@ -185,6 +191,7 @@ describe("Antigravity token", () => {
     assert.equal(e.refresh, "1//unified");
     assert.equal(e.expiresMs, Date.UTC(2026, 11, 25, 9, 29, 39, 934));
     assert.equal(e.authMethod, "consumer");
+    assert.equal(e.unified, true);
     assert.equal("id_token_email" in e, false);
   });
 
@@ -238,5 +245,65 @@ describe("Antigravity token", () => {
       }),
       (err) => err.kind === "NotReady" && /Windows 憑證管理員/.test(err.message),
     );
+  });
+
+  it("refreshes unified keyring entries with the unified OAuth client and falls back once on unauthorized_client", async () => {
+    const originalTjs = globalThis.tjs;
+    const originalFetch = globalThis.fetch;
+    globalThis.tjs = { env: {} };
+    const sent = [];
+    const runWith = async (entry, responses) => {
+      sent.length = 0;
+      globalThis.fetch = async (url, options) => {
+        assert.equal(url, ag.TOKEN_URL);
+        sent.push(new URLSearchParams(options.body).get("client_id"));
+        const next = responses.shift();
+        return { status: next.status, text: async () => JSON.stringify(next.body) };
+      };
+      return ag.accessToken(entry);
+    };
+    try {
+      const ok = await runWith(
+        { access: "", refresh: "r-unified-1", expiresMs: null, unified: true, source: "keyring" },
+        [{ status: 200, body: { access_token: "fresh-u", expires_in: 3600 } }],
+      );
+      assert.equal(ok, "fresh-u");
+      assert.deepEqual(sent, [ag.UNIFIED_CLIENT_ID]);
+
+      const recovered = await runWith(
+        { access: "", refresh: "r-keyring-no-flag", expiresMs: null, source: "keyring" },
+        [
+          { status: 401, body: { error: "unauthorized_client", error_description: "Unauthorized" } },
+          { status: 200, body: { access_token: "fresh-fallback", expires_in: 3600 } },
+        ],
+      );
+      assert.equal(recovered, "fresh-fallback");
+      assert.deepEqual(sent, [ag.CLIENT_ID, ag.UNIFIED_CLIENT_ID]);
+
+      await assert.rejects(
+        () => runWith(
+          { access: "", refresh: "r-unified-bad", expiresMs: null, unified: true, source: "keyring" },
+          [
+            { status: 401, body: { error: "unauthorized_client" } },
+            { status: 401, body: { error: "unauthorized_client" } },
+          ],
+        ),
+        (err) => err.kind === "Transient" && err.keepsLastGood && /unauthorized_client/.test(err.detail) &&
+          !/unauthorized_client|重新登入/.test(err.message),
+      );
+      assert.deepEqual(sent, [ag.UNIFIED_CLIENT_ID, ag.CLIENT_ID]);
+
+      await assert.rejects(
+        () => runWith(
+          { access: "", refresh: "r-plugin-bad", expiresMs: null, source: "plugin" },
+          [{ status: 401, body: { error: "unauthorized_client" } }],
+        ),
+        (err) => err.kind === "Transient" && err.keepsLastGood,
+      );
+      assert.deepEqual(sent, [ag.CLIENT_ID]);
+    } finally {
+      globalThis.tjs = originalTjs;
+      globalThis.fetch = originalFetch;
+    }
   });
 });

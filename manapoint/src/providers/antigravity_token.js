@@ -31,10 +31,16 @@ import { requestAntigravity } from "./antigravity_http.js";
 /** Written as a char code: some editors silently turn the escape into the character. */
 const BOM = new RegExp("^" + String.fromCharCode(0xfeff));
 
-/** Antigravity's public installed-app OAuth client. Shipped inside the `agy` binary. */
+/** Antigravity's public installed-app OAuth clients. Shipped inside the `agy` binary.
+ * Legacy logins (`gemini:antigravity`, opencode, plugin) use CLIENT_ID; unified logins
+ * (`gemini:antigravity-unified`, `unified: true`) use UNIFIED_CLIENT_ID. */
 export const CLIENT_ID = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
 /** Split so repository secret scanners do not flag a value that is public by design. */
 const CLIENT_SECRET_PARTS = ["GOCSPX-", "K58FWR486LdLJ1mLB8sXC4z6qDAf"];
+export const UNIFIED_CLIENT_ID = "884354919052-36trc1jjb3tguiac32ov6cod268c5blh.apps.googleusercontent.com";
+const UNIFIED_CLIENT_SECRET_PARTS = ["GOCSPX-", "9YQWpF7RWDC0QTdj-YxKMwR0ZtsX"];
+export const LEGACY_CLIENT = { id: CLIENT_ID, secretParts: CLIENT_SECRET_PARTS };
+export const UNIFIED_CLIENT = { id: UNIFIED_CLIENT_ID, secretParts: UNIFIED_CLIENT_SECRET_PARTS };
 export const TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const KEYRING_TARGET = "gemini:antigravity";
 export const UNIFIED_KEYRING_TARGET = "gemini:antigravity-unified";
@@ -150,24 +156,41 @@ export async function refreshForRetry(account, failedAccess) {
   return refreshAndCache(entry);
 }
 
+function refreshClients(entry) {
+  if (entry.unified === true) return [UNIFIED_CLIENT, LEGACY_CLIENT];
+  if (entry.source === "opencode" || entry.source === "plugin") return [LEGACY_CLIENT];
+  return [LEGACY_CLIENT, UNIFIED_CLIENT];
+}
+
 async function refreshAndCache(entry) {
   if (isBlank(entry.refresh)) throw notReady(SIGN_IN_AGAIN);
-  let res;
-  try {
-    res = await requestAntigravity(TOKEN_URL, { method: "POST", form: refreshForm(entry.refresh) });
-  } catch {
-    throw refreshUnavailable("OAuth transport failed");
-  }
-  if (res.status === 429) throw statusError(429);
-  if (res.status < 200 || res.status >= 300) {
-    if ((res.status === 400 || res.status === 401) && tryParse(res.text)?.error === "invalid_grant") {
-      throw notReady(SIGN_IN_AGAIN);
+  const clients = refreshClients(entry);
+  for (let i = 0; i < clients.length; i++) {
+    let res;
+    try {
+      res = await requestAntigravity(TOKEN_URL, { method: "POST", form: refreshForm(entry.refresh, clients[i]) });
+    } catch {
+      throw refreshUnavailable("OAuth transport failed");
     }
-    throw refreshUnavailable(`OAuth HTTP ${res.status}`);
+    if (res.status === 429) throw statusError(429);
+    if (res.status < 200 || res.status >= 300) {
+      const errorCode = tryParse(res.text)?.error;
+      if ((res.status === 400 || res.status === 401) && errorCode === "invalid_grant") {
+        throw notReady(SIGN_IN_AGAIN);
+      }
+      if ((res.status === 400 || res.status === 401) && errorCode === "unauthorized_client" && i < clients.length - 1) {
+        continue;
+      }
+      const detail = errorCode === "unauthorized_client"
+        ? `OAuth HTTP ${res.status} (unauthorized_client)`
+        : `OAuth HTTP ${res.status}`;
+      throw refreshUnavailable(detail);
+    }
+    const token = parseRefresh(res.text, entry.refresh, Date.now());
+    minted.set(entry.refresh, token);
+    return token.access;
   }
-  const token = parseRefresh(res.text, entry.refresh, Date.now());
-  minted.set(entry.refresh, token);
-  return token.access;
+  throw refreshUnavailable("OAuth refresh exhausted");
 }
 
 /** Expired, or close enough to it, means refresh. An unknown expiry always refreshes. */
@@ -176,9 +199,9 @@ export function needsRefresh(entry, now) {
   return entry.expiresMs === null || entry.expiresMs <= now + REFRESH_SKEW_MS;
 }
 
-export const refreshForm = (refreshToken) => ({
-  client_id: CLIENT_ID,
-  client_secret: CLIENT_SECRET_PARTS.join(""),
+export const refreshForm = (refreshToken, client = LEGACY_CLIENT) => ({
+  client_id: client.id,
+  client_secret: client.secretParts.join(""),
   refresh_token: refreshToken,
   grant_type: "refresh_token",
 });
@@ -225,6 +248,7 @@ export function parseEntry(bytes) {
     refresh: typeof token.refresh_token === "string" ? token.refresh_token.trim() : "",
     expiresMs: parseDatetime(token.expiry),
     ...(authMethod ? { authMethod } : {}),
+    ...(root?.unified === true ? { unified: true } : {}),
   };
 }
 

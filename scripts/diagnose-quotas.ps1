@@ -103,6 +103,7 @@ public static class ManapointQuotaCredential {
         if (-not $entryText) { throw 'login-not-found' }
         $entry = $entryText.TrimStart([char]0xFEFF) | ConvertFrom-Json
         $entryText = $null
+        $isUnified = $entry.unified -eq $true
         $extraHeaders = if ($entry.auth_method -is [string] -and $entry.auth_method.Trim().ToLowerInvariant() -eq 'consumer') {
             @{ 'X-Aicode-Account-Track' = 'consumer' }
         } else { @{} }
@@ -115,13 +116,47 @@ public static class ManapointQuotaCredential {
         }
         if (-not $token -or $expired) {
             if (-not $entry.refresh_token) { throw 'sign-in-required' }
-            $refresh = Invoke-RestMethod -Uri 'https://oauth2.googleapis.com/token' -Method Post -TimeoutSec 20 `
-                -ContentType 'application/x-www-form-urlencoded' -Body @{
-                    client_id = '1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com'
-                    client_secret = ('GOCSPX-' + 'K58FWR486LdLJ1mLB8sXC4z6qDAf')
+            $legacyClient = @{
+                client_id = '1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com'
+                client_secret = ('GOCSPX-' + 'K58FWR486LdLJ1mLB8sXC4z6qDAf')
+            }
+            $unifiedClient = @{
+                client_id = '884354919052-36trc1jjb3tguiac32ov6cod268c5blh.apps.googleusercontent.com'
+                client_secret = ('GOCSPX-' + '9YQWpF7RWDC0QTdj-YxKMwR0ZtsX')
+            }
+            $clients = if ($isUnified) { @($unifiedClient, $legacyClient) } else { @($legacyClient, $unifiedClient) }
+            $refresh = $null
+            for ($i = 0; $i -lt $clients.Count; $i++) {
+                $body = @{
+                    client_id = $clients[$i].client_id
+                    client_secret = $clients[$i].client_secret
                     grant_type = 'refresh_token'
                     refresh_token = $entry.refresh_token
                 }
+                try {
+                    $refresh = Invoke-RestMethod -Uri 'https://oauth2.googleapis.com/token' -Method Post -TimeoutSec 20 `
+                        -ContentType 'application/x-www-form-urlencoded' -Body $body
+                    break
+                } catch {
+                    $errJson = $null
+                    try {
+                        if ($_.ErrorDetails -and $_.ErrorDetails.Message) {
+                            $errJson = $_.ErrorDetails.Message | ConvertFrom-Json
+                        } elseif ($_.Exception.Response) {
+                            $stream = $_.Exception.Response.GetResponseStream()
+                            if ($stream) {
+                                $reader = New-Object IO.StreamReader($stream)
+                                $errJson = $reader.ReadToEnd() | ConvertFrom-Json
+                                $reader.Dispose()
+                            }
+                        }
+                    } catch { }
+                    if ($errJson -and $errJson.error -eq 'unauthorized_client' -and $i -lt $clients.Count - 1) {
+                        continue
+                    }
+                    throw
+                }
+            }
             $token = $refresh.access_token
             $refresh = $null
             if (-not $token) { throw 'sign-in-required' }
